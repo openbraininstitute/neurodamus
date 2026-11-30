@@ -1049,7 +1049,7 @@ class _ConnCtx:
     a previously processed overlapping block via `override`, forming a
     single-step override chain (newer → older). The `full_override` flag
     marks that the overridden block is completely covered (exact pathway
-    match), which is required for valid weight=0 overrides.
+    match), which counts as overriding a weight=0 block.
 
     The `visited` flag is used only for debug traversal when displaying
     override chains.
@@ -1117,6 +1117,10 @@ def _process_delayed_connections(
     for conn_ctx in all_conn_blocks:
         if conn_ctx.conf.delay == 0:
             continue
+        if conn_ctx.conf.weight is None:
+            # A delay only applies a weight
+            logging.warning("Connection %s has a delay but no weight: ignored", conn_ctx.conf.name)
+            continue
         is_overriding = False
         for base_conn in _get_overlapping_connection_pathway(
             zero_weight_conns, conn_ctx, target_manager
@@ -1178,8 +1182,8 @@ def _check_weight0_overrides(zero_weight_conns: list[_ConnCtx]) -> None:
 
     if not_overridden_weight_0:
         logging.warning(
-            "The following connections with Weight=0 are not overridden, "
-            "thus won't be instantiated:"
+            "The following connections with Weight=0 are not overridden: their edges are "
+            "created at weight 0, or skipped if the block covers every edge of a population:"
         )
         for conn in not_overridden_weight_0:
             logging.warning(" -> %s", conn.conf.name)
@@ -1191,8 +1195,8 @@ def check_connections_configure(config: _SimConfig, target_manager) -> None:
     """Check connection block configuration and raise warnings for:
     1. Global variables should be set in the Conditions block
     2. Connection overriding chains (t=0)
-    3. Connections with Weight=0 not overridden by delayed (not instantiated)
-    4. Connections with delay > 0 not overriding anything
+    3. Connections with Weight=0 not overridden
+    4. Connections with delay > 0 without a weight, or not overriding anything
     """
     logging.info("Checking Connection Configurations")
 

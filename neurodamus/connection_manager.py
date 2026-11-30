@@ -373,10 +373,10 @@ class ConnectionManagerBase:
         """Creates the connections of the currently active ConnectionSet.
 
         Every edge is created: Connection blocks only adjust the edges they match.
-        Matching blocks without delay create their pathways first, so that their
-        modoverride applies. The exception is a block setting weight=0 from t=0 on
-        every edge: then only the edges that a later block gives a weight back are
-        created, and none if no block does.
+        Matching blocks without delay create their pathways first, those with a
+        modoverride ahead, so that it applies. The exception is a block setting
+        weight=0 from t=0 on every edge: then only the edges that a later block gives
+        a weight back are created, and none if no block does.
 
         NOTE: Connections are created even if they use src cells which are NOT
         instantiated. This is to support replay and other stimulus which dont need
@@ -417,19 +417,27 @@ class ConnectionManagerBase:
             return
 
         logging.info("Creating group connections (%d groups match)", len(matching_conns))
-        for conn_conf in matching_conns:
-            if conn_conf.delay is not None and conn_conf.delay > 0:
-                # Delayed connections are for configuration only, not creation
-                continue
-
-            conn_src = conn_conf.source
-            conn_dst = conn_conf.destination
-            synapse_id = None
-            modoverride = conn_conf.modoverride
-            self.connect_group(conn_src, conn_dst, synapse_id, modoverride)
+        # Delayed connections are for configuration only, not creation
+        creating = [conn for conn in matching_conns if not conn.delay]
+        # Blocks with a modoverride go first, reading the parameters of every modoverride,
+        # since a synapse is read once whichever block creates it
+        overriding = [conn for conn in creating if conn.modoverride]
+        self._read_modoverrides(overriding)
+        for conn in overriding:
+            self.connect_group(conn.source, conn.destination, None, conn.modoverride)
+        self._synapse_reader.clear_overrides()
+        for conn in creating:
+            if not conn.modoverride:
+                self.connect_group(conn.source, conn.destination)
 
         logging.info("Creating the connections no group matched")
         self.connect_all()
+
+    def _read_modoverrides(self, conns):
+        """Read the parameters of every modoverride of blocks without delay from now on"""
+        for conn in conns:
+            if not conn.delay and conn.modoverride:
+                self._synapse_reader.configure_override(conn.modoverride)
 
     def _create_reconnected(self, matching_conns, disconnect_index, get_conn_stats):
         """Create only the edges that can carry a weight after a disconnect of every edge.
@@ -450,9 +458,7 @@ class ConnectionManagerBase:
 
         # Delayed blocks only change weights, so the synapses keep the modoverride of the
         # blocks without delay, whose parameters must be read when the synapses are created
-        for conn in matching_conns:
-            if not conn.delay and conn.modoverride:
-                self._synapse_reader.configure_override(conn.modoverride)
+        self._read_modoverrides(matching_conns)
 
         logging.info("Creating the connections of %d groups after a disconnect", len(reconnects))
         for conn in reconnects:
@@ -460,6 +466,7 @@ class ConnectionManagerBase:
             self.connect_group(
                 conn.source, conn.destination, None, modoverride, get_conn_stats=get_conn_stats
             )
+        self._synapse_reader.clear_overrides()
 
     def _zero_weight_on_all_edges(self, conn_conf):
         """Whether a Connection block sets weight=0 from t=0 on every edge of the population"""
@@ -483,9 +490,7 @@ class ConnectionManagerBase:
 
         if conn_conf.delay is not None and conn_conf.delay > 0:
             if conn_conf.weight is None:
-                # A delay only applies the weight, so there is nothing to apply
-                logging.warning("Connection %s has a delay but no weight: ignored", conn_conf.name)
-                return
+                return  # Nothing to apply: check_connections_configure warns about it
             log_msg += f":\t[DELAYED] t={conn_conf.delay:g}, weight={conn_conf.weight:g}"
             configured_conns = self.setup_delayed_connection(conn_conf)
         else:

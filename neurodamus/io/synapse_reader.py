@@ -192,6 +192,7 @@ class SonataReader:
         self._counts = {}
 
     def configure_override(self, mod_override):
+        """Also read the parameters a mod override needs, on top of earlier ones"""
         if not mod_override:
             return
 
@@ -206,12 +207,19 @@ class SonataReader:
                     ", ".join(attr_names.split(";")), mod_override
                 )
             )
-            self._extra_fields = set(attr_names.split(";"))
+            self._extra_fields.update(attr_names.split(";"))
 
         # Read attribute names with format "attr1;attr2;attr3"
         attr_names = getattr(Nd, override_helper + "_UHillScaleVariables", None)
         if attr_names:
-            self._extra_scale_vars = attr_names.split(";")
+            self._extra_scale_vars.extend(
+                var for var in attr_names.split(";") if var not in self._extra_scale_vars
+            )
+
+    def clear_overrides(self):
+        """Stop reading the parameters of mod overrides for the synapses read next"""
+        self._extra_fields = set()
+        self._extra_scale_vars = []
 
     def get_synapse_parameters(self, gid) -> np.recarray:
         """Return the synapse parameters record array for the given gid,
