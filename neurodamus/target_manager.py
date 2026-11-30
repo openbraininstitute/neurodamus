@@ -556,7 +556,7 @@ class NodesetTarget:
         self, cell_manager, compartment_set
     ) -> compat.List[TargetPointList]:
         """Builds a list of points grouped by GID from a compartment set,
-        mapping sections and offsets for each relevant population.
+        mapping sections and offsets for the target's cells on this rank.
 
         Note:
             The compartment locations in `compartment_set` are expected to be
@@ -568,8 +568,15 @@ class NodesetTarget:
         if population_name not in self.population_names:
             return point_list
         sel_node_set = self.populations[population_name]
+        assert self.local_nodes, "Local nodes not set"
+        local_nodes = next(
+            (ns for ns in self.local_nodes if ns.population_name == population_name), None
+        )
+        if local_nodes is None:
+            return point_list
 
-        for cl in compartment_set.filtered_iter(sel_node_set.selection(raw_gids=True)):
+        local_selection = sel_node_set.intersection(local_nodes, raw_gids=True)
+        for cl in compartment_set.filtered_iter(local_selection):
             raw_gid, section_id, offset = cl.node_id, cl.section_id, cl.offset
             gid = sel_node_set._offset + raw_gid
             cell = cell_manager.get_cell(gid)
