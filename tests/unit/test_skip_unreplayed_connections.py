@@ -17,10 +17,10 @@ from tests.replay_circuit import (
     make_replay_circuit,
 )
 
-from neurodamus import Neurodamus
+from neurodamus import Neurodamus, node as node_module
 from neurodamus.core import NeuronWrapper as Nd
 from neurodamus.core.configuration import Feature, SimConfig
-from neurodamus.io.sonata_config import ConnectionTypes
+from neurodamus.io.sonata_config import ConnectionOverride, ConnectionTypes
 from neurodamus.node import Node
 from neurodamus.replay import SpikeManager
 
@@ -355,13 +355,30 @@ def predicate_env(monkeypatch):
         ptype=ConnectionTypes.Synaptic,
     )
     monkeypatch.setattr(
-        SimConfig, "connections", [SimpleNamespace(spont_minis=None)], raising=False
+        SimConfig,
+        "projections",
+        {"virt": {"Type": ConnectionTypes.Synaptic}},
+        raising=False,
     )
+    monkeypatch.setattr(
+        SimConfig,
+        "stimuli",
+        [{"Name": "replay", "Pattern": "SynapseReplay"}],
+        raising=False,
+    )
+    monkeypatch.setattr(SimConfig, "connections", [override_block()], raising=False)
     monkeypatch.setattr(SimConfig, "reports", {}, raising=False)
     monkeypatch.setattr(
         SimConfig, "cli_options", SimpleNamespace(restrict_features=list(Feature)), raising=False
     )
     return env
+
+
+def override_block(**fields):
+    """A connection override with the fields every one has, and `fields`"""
+    return ConnectionOverride(
+        name="override", source="Virt", destination="Bio", weight=1.0, **fields
+    )
 
 
 def can_skip(env):
@@ -395,12 +412,101 @@ def test_cannot_skip_without_the_replay_feature(predicate_env):
     assert not can_skip(predicate_env)
 
 
+# Projections: only the types known not to refer to other synapses
+
+
+@pytest.mark.parametrize("ptype", [ConnectionTypes.Synaptic, ConnectionTypes.GapJunction])
+def test_projections_that_allow_skipping(predicate_env, ptype):
+    SimConfig.projections["other"] = {"Type": ptype}
+    assert can_skip(predicate_env)
+
+
 @pytest.mark.parametrize(
-    "rates, expected", [([None, 0.0], True), ([None, 0.1], False), ([1.0], False)]
+    "ptype",
+    [
+        ConnectionTypes.NeuroModulation,  # finds the closest synapse of every connection
+        ConnectionTypes.NeuroGlial,
+        ConnectionTypes.GlioVascular,
+        ConnectionTypes.PointProcess,
+        ConnectionTypes.Exp2Syn,
+        "AFutureType",
+        None,
+    ],
 )
-def test_spont_minis_overrides_disable_skipping(predicate_env, rates, expected):
-    SimConfig.connections = [SimpleNamespace(spont_minis=rate) for rate in rates]
-    assert can_skip(predicate_env) is expected
+def test_any_other_projection_keeps_all_connections(predicate_env, ptype):
+    SimConfig.projections["other"] = {"Type": ptype}
+    assert not can_skip(predicate_env)
+
+
+def test_no_projections(predicate_env):
+    SimConfig.projections = None
+    assert can_skip(predicate_env)
+
+
+# Inputs: only those known to act on the membrane
+
+
+@pytest.mark.parametrize("pattern", sorted(node_module.SKIP_COMPATIBLE_INPUTS))
+def test_inputs_that_allow_skipping(predicate_env, pattern):
+    SimConfig.stimuli.append({"Name": "input", "Pattern": pattern})
+    assert can_skip(predicate_env)
+
+
+@pytest.mark.parametrize("pattern", ["AFutureInput", None])
+def test_any_other_input_keeps_all_connections(predicate_env, pattern):
+    SimConfig.stimuli.append({"Name": "input", "Pattern": pattern})
+    assert not can_skip(predicate_env)
+
+
+def test_the_compatible_inputs_are_real_inputs():
+    """A misspelt input would keep all the connections: every one must be a registered input"""
+    from neurodamus.stimulus_manager import StimulusManager
+
+    assert node_module.SKIP_COMPATIBLE_INPUTS - {"SynapseReplay"} <= set(
+        StimulusManager._stim_types
+    )
+
+
+# Connection overrides: only the fields known not to need the silent connections
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"delay": 5.0},
+        {"synapse_configure": "%s.Use *= 0.5"},
+        {"synapse_delay_override": 1.0},
+        {"spont_minis": 0.0},
+        {"spont_minis": None},
+        {"modoverride": "DetAMPANMDA"},
+        {"modoverride": "DetGABAAB"},
+        {"neuromodulation_dtc": 10.0, "neuromodulation_strength": 2.0},
+    ],
+)
+def test_overrides_that_allow_skipping(predicate_env, fields):
+    SimConfig.connections = [override_block(**fields)]
+    assert can_skip(predicate_env)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"spont_minis": 0.1},
+        {"modoverride": "GluSynapse"},  # its VDCC current flows without any event
+        {"modoverride": "AFutureSynapse"},
+    ],
+)
+def test_overrides_that_keep_all_connections(predicate_env, fields):
+    SimConfig.connections = [override_block(), override_block(**fields)]
+    assert not can_skip(predicate_env)
+
+
+def test_an_unknown_override_field_keeps_all_connections(predicate_env):
+    future = override_block()
+    future.a_future_field = 1.0
+    SimConfig.connections = [future]
+    assert not can_skip(predicate_env)
 
 
 def test_no_connection_overrides(predicate_env):
@@ -408,14 +514,17 @@ def test_no_connection_overrides(predicate_env):
     assert can_skip(predicate_env)
 
 
-@pytest.mark.parametrize("report_type", ["compartment", "summation", "lfp"])
-def test_reports_that_do_not_disable_skipping(predicate_env, report_type):
+# Reports: only cell reports of variables that are not of synapses
+
+
+@pytest.mark.parametrize("report_type", ["compartment", "compartment_set", "summation", "lfp"])
+def test_reports_that_allow_skipping(predicate_env, report_type):
     kind = getattr(libsonata.SimulationConfig.Report.Type, report_type)
-    SimConfig.reports = {"report": SimpleNamespace(type=kind, variable_name="")}
+    SimConfig.reports = {"report": SimpleNamespace(type=kind, variable_name="v")}
     assert can_skip(predicate_env)
 
 
-def test_synapse_report_disables_skipping_among_others(predicate_env):
+def test_synapse_report_keeps_all_connections_among_others(predicate_env):
     types = libsonata.SimulationConfig.Report.Type
     SimConfig.reports = {
         "soma": SimpleNamespace(type=types.compartment, variable_name="v"),
@@ -424,26 +533,47 @@ def test_synapse_report_disables_skipping_among_others(predicate_env):
     assert not can_skip(predicate_env)
 
 
+def test_a_report_of_an_unknown_type_keeps_all_connections(predicate_env):
+    SimConfig.reports = {"report": SimpleNamespace(type="a_future_type", variable_name="v")}
+    assert not can_skip(predicate_env)
+
+
 @pytest.mark.parametrize("report_type", ["compartment", "summation"])
 @pytest.mark.parametrize(
-    "variable_name", ["ProbAMPANMDA_EMS.g", "ProbGABAAB_EMS", "v, ProbAMPANMDA_EMS.i", "IClamp.i"]
+    "variable_name",
+    ["ProbAMPANMDA_EMS.g", "ProbGABAAB_EMS", "v, ProbAMPANMDA_EMS.i", "ExpSyn.g"],
 )
-def test_reports_of_point_process_variables_disable_skipping(
+def test_reports_of_synapse_variables_keep_all_connections(
     predicate_env, report_type, variable_name
 ):
-    """The synapses are point processes: a report on a variable of one needs them all"""
+    """Synapses receive NetCon events: a report on a variable of one needs them all"""
     kind = getattr(libsonata.SimulationConfig.Report.Type, report_type)
     SimConfig.reports = {"report": SimpleNamespace(type=kind, variable_name=variable_name)}
     assert not can_skip(predicate_env)
 
 
-@pytest.mark.parametrize("variable_name", ["v", "i_membrane", "hh.ina", "pas.i, v", " v "])
-def test_reports_of_other_variables_do_not_disable_skipping(predicate_env, variable_name):
+@pytest.mark.parametrize(
+    "variable_name",
+    ["v", "i_membrane", "hh.ina", "pas.i, v", " v ", "i_membrane, IClamp", "SEClamp.i"],
+)
+def test_reports_of_other_variables_allow_skipping(predicate_env, variable_name):
+    """Electrodes are point processes, but not synapses"""
     types = libsonata.SimulationConfig.Report.Type
     SimConfig.reports = {
-        "report": SimpleNamespace(type=types.compartment, variable_name=variable_name)
+        "report": SimpleNamespace(type=types.summation, variable_name=variable_name)
     }
     assert can_skip(predicate_env)
+
+
+@pytest.mark.usefixtures("predicate_env")
+def test_the_reasons_are_given():
+    SimConfig.connections = [override_block(modoverride="GluSynapse")]
+    SimConfig.stimuli.append({"Name": "future", "Pattern": "AFutureInput"})
+    reasons = node_module.reasons_to_keep_all_connections()
+    assert reasons == [
+        "input future (AFutureInput)",
+        "connection override override: modoverride GluSynapse",
+    ]
 
 
 # ----------------------------------------------------------------------
@@ -574,6 +704,50 @@ def test_skipping_does_not_change_the_simulation_with_minis(tmp_path, monkeypatc
     assert len(skipped_conns["Virt"]) < len(full_conns["Virt"])
     for gid, voltage in full.items():
         npt.assert_array_equal(skipped[gid], voltage)
+
+
+GLUSYNAPSE_OVERRIDE = {
+    "name": "plastic",
+    "source": "Virt",
+    "target": "Bio",
+    "weight": 1.0,
+    "modoverride": "GluSynapse",
+}
+
+
+@pytest.mark.forked
+def test_glusynapse_on_a_virtual_pathway_keeps_all_connections(tmp_path):
+    circuit = make_replay_circuit(tmp_path, glusynapse=True)
+    spikes_file = circuit.spikes_file("spikes", "Virt", [3])
+    nd = build(circuit, [spikes_file], extra_config={"connection_overrides": [GLUSYNAPSE_OVERRIDE]})
+    assert kept_connections(nd, "Virt") == VIRT_CONNECTIONS
+
+
+@pytest.mark.forked
+def test_silent_glusynapses_change_the_simulation(tmp_path, monkeypatch):
+    """Why GluSynapse is not skippable: its VDCC current follows the voltage, without any event"""
+    circuit = make_replay_circuit(tmp_path, glusynapse=True)
+    spikes_file = circuit.spikes_file("spikes", "Virt", [])
+    config = circuit.simulation_config([spikes_file], connection_overrides=[GLUSYNAPSE_OVERRIDE])
+    config["inputs"]["depolarize"] = {
+        "module": "linear",
+        "input_type": "current_clamp",
+        "amp_start": 5.0,
+        "delay": 5.0,
+        "duration": 20.0,
+        "node_set": "Bio",
+    }
+    config_file = tmp_path / "simulation_config.json"
+    config_file.write_text(json.dumps(config))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(node_module, "reasons_to_keep_all_connections", list)  # skip anyway
+        skipped, skipped_conns = build_and_run(str(config_file), patch, skip=True)
+    full, full_conns = build_and_run(str(config_file), monkeypatch, skip=False)
+
+    assert full_conns["Virt"] == VIRT_CONNECTIONS
+    assert skipped_conns["Virt"] == {}
+    assert any(not np.array_equal(skipped[gid], voltage) for gid, voltage in full.items())
 
 
 # ----------------------------------------------------------------------

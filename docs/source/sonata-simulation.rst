@@ -117,12 +117,16 @@ The ``Source`` and ``Target`` of the inputs are not considered, so the connectio
 
 A cell with ``exc_mini_frequency`` or ``inh_mini_frequency`` greater than zero in its node population keeps all of its connections, because spontaneous minis fire in all the synapses of the cell, replayed or not.
 
-All the connections are created, as if the replay was not considered, when any of these applies:
+Connections are only skipped when every part of the simulation is known not to need the silent ones, so that anything new or unknown keeps all the connections:
 
-- Any ``connection_overrides`` block sets a ``spont_minis`` rate other than zero, for any pathway.
-- The simulation has a report of type ``synapse``, which records every synapse of the cell.
-- The model is built in more than one cycle (CoreNEURON).
-- The Replay feature is disabled.
+- Projections: only ``chemical`` and ``electrical`` edges. Neuromodulatory edges attach to the closest synapse of a cell, which must exist; astrocytes and other types are not known to be safe.
+- Synapses: only the default helpers and the ``modoverride`` ``DetAMPANMDA`` and ``DetGABAAB``, whose mechanisms carry no current until an event arrives. ``GluSynapse`` does: its VDCC current follows the voltage of the cell.
+- Inputs: ``synapse_replay`` and the inputs that act on the membrane (clamps, noise, pulses, the extracellular field, the replay of a compartment report).
+- ``connection_overrides``: ``weight``, ``delay``, ``synapse_configure``, ``synapse_delay_override``, the neuromodulation parameters, ``spont_minis`` of zero and the ``modoverride`` above.
+- Reports: of type ``compartment``, ``compartment_set``, ``summation`` or ``lfp``, and of no variable of a mechanism that receives events (a synapse). Electrode currents such as ``IClamp`` do not count.
+
+All the connections are also created when the model is built in more than one cycle (CoreNEURON), or the Replay feature is disabled.
+When the connections are kept for one of these reasons, the log says which: ``Creating all the connections, needed by: ...``.
 
 The log shows ``Creating connections only from N replayed sources`` for each projection where connections are skipped.
 The dry run (``--dry-run``) does not skip connections, so it overestimates the memory of these simulations.

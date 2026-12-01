@@ -111,13 +111,27 @@ def _virtual_nodes(path, name, count):
     make_nodes(filename=path, name=name, count=count, wanted_attributes={"node_type_id": -1})
 
 
-def make_replay_circuit(directory, exc_minis=None, inh_minis=None):
+#: The edge attributes of GluSynapseHelper, at the defaults of GluSynapse.mod
+GLUSYNAPSE_ATTRIBUTES = {
+    "volume_CR": 0.087,
+    "rho0_GB": 0.0,
+    "Use_d_TM": 0.2,
+    "Use_p_TM": 0.4,
+    "gmax_d_AMPA": 1.0,
+    "gmax_p_AMPA": 2.0,
+    "theta_d": 0.006,
+    "theta_p": 0.001,
+}
+
+
+def make_replay_circuit(directory, exc_minis=None, inh_minis=None, glusynapse=False):
     """Create the circuit in `directory`
 
     Args:
         directory: Where to write the circuit
         exc_minis: Optional exc_mini_frequency of each Bio cell
         inh_minis: Optional inh_mini_frequency of each Bio cell. Needs exc_minis too
+        glusynapse: Give the Virt -> Bio edges the attributes a GluSynapse modoverride needs
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -155,6 +169,12 @@ def make_replay_circuit(directory, exc_minis=None, inh_minis=None):
     ):
         edges = Edges(src, tgt, "chemical", pairs)
         make_edges(str(directory / fname), edges, _edge_attributes(len(pairs)))
+    if glusynapse:
+        with h5py.File(directory / "edges_virt.h5", "a") as h5:
+            group = h5["edges/Virt__Bio__chemical/0"]
+            n_edges = group["conductance"].shape[0]
+            for name, value in GLUSYNAPSE_ATTRIBUTES.items():
+                group.create_dataset(name, data=np.full(n_edges, value))
 
     circuit_config = {
         "version": 2,
