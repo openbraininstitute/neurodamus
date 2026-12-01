@@ -10,6 +10,7 @@ from typing import Union, get_args, get_origin, get_type_hints
 
 import libsonata
 
+from ._mpi import MPI
 from ._utils import run_only_rank0
 
 
@@ -46,6 +47,8 @@ class CoreReportConfigEntry:
     gids: list[int] = field(default_factory=list, init=False)
     points_section_ids: list[int] = field(default_factory=list, init=False)
     points_compartment_ids: list[int] = field(default_factory=list, init=False)
+    # this rank's compartment-set points, gathered to rank 0 by gather_compartment_set_points
+    local_points: tuple = field(default=(), init=False, repr=False)
 
     def __post_init__(self):
         # type coercion and path resolution
@@ -178,7 +181,7 @@ class CoreReportConfigEntry:
             compartment_ids = [
                 sec.sec(x).node_index() for i in rep_params.points for _section_id, sec, x in i
             ]
-            entry.set_points(gids, section_ids, compartment_ids)
+            entry.local_points = (gids, section_ids, compartment_ids)
         else:
             entry.set_gids(rep_params.target.gids(raw_gids=False))
         return entry
@@ -208,6 +211,34 @@ class CoreReportConfig:
         if spike_path is not None:
             # Get only the spike file name
             self.spike_filename = spike_path.rsplit("/", maxsplit=1)[-1]
+
+    def gather_compartment_set_points(self):
+        """Give rank 0, which alone writes report.conf, every rank's compartment-set points.
+
+        Collective: call on all ranks. A report with no points on any rank is dropped.
+        """
+        local = {
+            name: entry.local_points
+            for name, entry in self.reports.items()
+            if entry.report_type == "compartment_set"
+        }
+        all_ranks = MPI.py_gather(local, 0) if MPI.size > 1 else [local]
+        if MPI.rank != 0:
+            return
+        for name, entry in list(self.reports.items()):
+            if entry.report_type != "compartment_set":
+                continue
+            # ranks hold disjoint cells, so each gid's points stay contiguous
+            gids, section_ids, compartment_ids = [], [], []
+            for rank_points in all_ranks:
+                if points := rank_points.get(name):
+                    gids += points[0]
+                    section_ids += points[1]
+                    compartment_ids += points[2]
+            if gids:
+                entry.set_points(gids, section_ids, compartment_ids)
+            else:
+                del self.reports[name]
 
     @run_only_rank0
     def dump(self, path: str | Path):

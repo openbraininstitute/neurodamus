@@ -952,6 +952,7 @@ class Node:
         # necessary for restore: we need to update the various reports tend
         # we can do it in one go later
         substitutions = defaultdict(dict)
+        compartment_set_points = defaultdict(int)  # local point lists per report
         cumulative_error = CumulativeError()
         for rep_name, rep_conf in reports_conf.items():
             cumulative_error.is_error_appended = False
@@ -1007,6 +1008,8 @@ class Node:
             self._set_point_list_in_rep_params(rep_params, cumulative_error=cumulative_error)
             if cumulative_error.is_error_appended:
                 continue
+            if rep_params.type == libsonata.SimulationConfig.Report.Type.compartment_set:
+                compartment_set_points[rep_name] = len(rep_params.points)
 
             if SimConfig.use_coreneuron:
                 core_report_config.add_entry(
@@ -1035,12 +1038,27 @@ class Node:
         MPI.check_no_errors()
 
         if not SimConfig.restore_coreneuron:
+            self._warn_empty_compartment_set_reports(reports_conf, compartment_set_points)
             if SimConfig.use_coreneuron:
                 self._finalize_corenrn_reports(core_report_config, pop_offsets_alias)
             else:
                 self._finalize_nrn_reports()
 
+    @staticmethod
+    def _warn_empty_compartment_set_reports(reports_conf, local_points):
+        """Warn about compartment-set reports with no points on any rank. Collective."""
+        for name, conf in reports_conf.items():
+            if conf.type != libsonata.SimulationConfig.Report.Type.compartment_set:
+                continue
+            if MPI.allreduce(local_points[name], MPI.SUM) == 0:
+                logging.warning(
+                    "Report %s: compartment set %s matches none of the report's cells",
+                    name,
+                    conf.compartment_set,
+                )
+
     def _finalize_corenrn_reports(self, core_report_config, pop_offsets_alias):
+        core_report_config.gather_compartment_set_points()
         core_report_config.set_pop_offsets(pop_offsets_alias[0])
         core_report_config.set_spike_filename(self._run_conf.spikes_file)
         core_report_config.dump(CoreConfig.report_config_file_save)
