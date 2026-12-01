@@ -29,6 +29,7 @@ import libsonata
 from .cell_distributor import _CellManager
 from .core import NeuronWrapper as Nd
 from .core.configuration import ConfigurationError
+from .core.nodeset import PopulationNodes
 from .metype import BaseCell
 from .target_manager import NodesetTarget, TargetSpec
 from .utils.logging import log_verbose
@@ -501,12 +502,16 @@ class CompartmentSetModification(BaseASTModification):
 
         # Second pass: apply only to segments that have ALL referenced attributes
         napply = 0
-        local_gids = cell_manager.get_final_gids()
+        population = PopulationNodes.get(target.population)
+        if population is None:
+            return napply
+        local_gids = set(cell_manager.get_final_gids())
 
         for cl in target.filtered_iter(target.node_ids()):
-            if cl.node_id not in local_gids:
+            gid = population.offset + cl.node_id  # node ids are raw, local gids offset
+            if gid not in local_gids:
                 continue
-            cell = cell_manager.get_cell(cl.node_id)
+            cell = cell_manager.get_cell(gid)
             sec = cell.get_sec(cl.section_id)
             seg = sec(cl.offset)
 

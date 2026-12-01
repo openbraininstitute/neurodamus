@@ -670,6 +670,39 @@ def test_modification_augassign_multiple_types(
                 mechanism = getattr(section, mech)
                 assert np.isclose(mechanism, val)
 
+
+@pytest.mark.parametrize(("compartment_set", "modified_gid"), [("csA", 1), ("csB", 1000)])
+def test_modification_compartment_set_population_offset(
+    ringtest_baseconfig, compartment_set, modified_gid
+):
+    """Compartment-set node ids are offset by their population's gid offset (RingB: 1000)."""
+    modif_config = ringtest_baseconfig
+    modif_config["compartment_sets_file"] = str(RINGTEST_DIR / "compartment_sets.json")
+    modif_config["conditions"]["modifications"] = [
+        {
+            "name": "offset_test",
+            "type": "compartment_set",
+            "compartment_set": compartment_set,
+            "section_configure": "gnabar_hh = 1.5",
+        }
+    ]
+    with NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+        json.dump(modif_config, f, indent=2)
+        sim_file_path = f.name
+
+    n = Node(sim_file_path)
+    n.load_targets()
+    n.create_cells()
+    gids = [int(gid) for gid in n.circuits.global_manager.get_final_gids()]
+    before = {gid: Nd._pc.gid2cell(gid).soma[0].gnabar_hh for gid in gids}
+    n.enable_modifications()
+
+    assert modified_gid in gids
+    for gid in gids:
+        expected = 1.5 if gid == modified_gid else before[gid]
+        assert np.isclose(Nd._pc.gid2cell(gid).soma[0].gnabar_hh, expected), gid
+
+
 @pytest.mark.parametrize(
     "mod_type, section_configure",
     [
