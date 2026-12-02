@@ -1,8 +1,12 @@
 """Tests of skipping the connections of virtual sources that no replay input can activate"""
 
+import dataclasses
+import itertools
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
+import h5py
 import libsonata
 import numpy as np
 import numpy.testing as npt
@@ -346,283 +350,188 @@ def test_replay_feature_disabled_keeps_all_connections(circuit):
     assert kept_connections(nd, "Virt") == VIRT_CONNECTIONS
 
 
-@pytest.fixture
-def predicate_env(monkeypatch):
-    """Make `Node._can_skip_unreplayed_connections` evaluate on a configurable fake environment"""
-    env = SimpleNamespace(
-        node=SimpleNamespace(_n_cycles=1),
-        manager=SimpleNamespace(current_population=SimpleNamespace(virtual_source=True)),
-        ptype=ConnectionTypes.Synaptic,
-    )
-    monkeypatch.setattr(
-        SimConfig,
-        "projections",
-        {"virt": {"Type": ConnectionTypes.Synaptic}},
-        raising=False,
-    )
-    monkeypatch.setattr(
-        SimConfig,
-        "stimuli",
-        [{"Name": "replay", "Pattern": "SynapseReplay"}],
-        raising=False,
-    )
-    monkeypatch.setattr(SimConfig, "connections", [override_block()], raising=False)
-    monkeypatch.setattr(SimConfig, "reports", {}, raising=False)
-    monkeypatch.setattr(
-        SimConfig, "cli_options", SimpleNamespace(restrict_features=list(Feature)), raising=False
-    )
-    return env
+# ----------------------------------------------------------------------
+# The rules, exhaustively, on a fake configuration (no simulation is built)
+# ----------------------------------------------------------------------
+
+REPORT = libsonata.SimulationConfig.Report.Type
+UNKNOWN = "a_future_feature"
+
+# What keeps all the connections, and why. Every member of every category must be either here or
+# in the SKIP_COMPATIBLE sets of node.py, so a new one fails the classification tests until someone
+# decides. Anything unknown at run time keeps all the connections.
+KEEP_ALL_PROJECTIONS = {
+    ConnectionTypes.NeuroModulation,  # attaches to the closest existing synapse
+    ConnectionTypes.NeuroGlial,  # refers to the synapses of the neurons
+    ConnectionTypes.GlioVascular,
+    ConnectionTypes.PointProcess,
+    ConnectionTypes.Exp2Syn,
+}
+KEEP_ALL_SYNAPSES = {"GluSynapse", "Exp2Syn"}  # GluSynapse: VDCC current without any event
+KEEP_ALL_OVERRIDE_FIELDS = {"spont_minis", "modoverride"}  # compatible for some values only
+KEEP_ALL_REPORTS = {REPORT.synapse}
+
+# The mechanism of each compatible synapse helper, all checked to be inert below
+INERT_MECHANISMS = {"AMPANMDA": "ProbAMPANMDA_EMS", "GABAAB": "ProbGABAAB_EMS"}
 
 
-def override_block(**fields):
-    """A connection override with the fields every one has, and `fields`"""
-    return ConnectionOverride(
-        name="override", source="Virt", destination="Bio", weight=1.0, **fields
-    )
+def test_every_projection_type_is_classified():
+    assert set(ConnectionTypes) == node_module.SKIP_COMPATIBLE_PROJECTIONS | KEEP_ALL_PROJECTIONS
 
 
-def can_skip(env):
-    return Node._can_skip_unreplayed_connections(env.node, env.ptype, env.manager)
-
-
-def test_can_skip_by_default(predicate_env):
-    assert can_skip(predicate_env)
-
-
-@pytest.mark.parametrize(
-    "ptype", [ConnectionTypes.GapJunction, ConnectionTypes.NeuroModulation, ConnectionTypes.Exp2Syn]
-)
-def test_cannot_skip_other_connection_types(predicate_env, ptype):
-    predicate_env.ptype = ptype
-    assert not can_skip(predicate_env)
-
-
-def test_cannot_skip_connections_of_real_sources(predicate_env):
-    predicate_env.manager.current_population.virtual_source = False
-    assert not can_skip(predicate_env)
-
-
-def test_cannot_skip_with_multiple_cycles(predicate_env):
-    predicate_env.node._n_cycles = 2
-    assert not can_skip(predicate_env)
-
-
-def test_cannot_skip_without_the_replay_feature(predicate_env):
-    SimConfig.cli_options.restrict_features = [Feature.Stimulus]
-    assert not can_skip(predicate_env)
-
-
-# Projections: only the types known not to refer to other synapses
-
-
-@pytest.mark.parametrize("ptype", [ConnectionTypes.Synaptic, ConnectionTypes.GapJunction])
-def test_projections_that_allow_skipping(predicate_env, ptype):
-    SimConfig.projections["other"] = {"Type": ptype}
-    assert can_skip(predicate_env)
-
-
-@pytest.mark.parametrize(
-    "ptype",
-    [
-        ConnectionTypes.NeuroModulation,  # finds the closest synapse of every connection
-        ConnectionTypes.NeuroGlial,
-        ConnectionTypes.GlioVascular,
-        ConnectionTypes.PointProcess,
-        ConnectionTypes.Exp2Syn,
-        "AFutureType",
-        None,
-    ],
-)
-def test_any_other_projection_keeps_all_connections(predicate_env, ptype):
-    SimConfig.projections["other"] = {"Type": ptype}
-    assert not can_skip(predicate_env)
-
-
-def test_no_projections(predicate_env):
-    SimConfig.projections = None
-    assert can_skip(predicate_env)
-
-
-# Inputs: only those known to act on the membrane
-
-
-@pytest.mark.parametrize("pattern", sorted(node_module.SKIP_COMPATIBLE_INPUTS))
-def test_inputs_that_allow_skipping(predicate_env, pattern):
-    SimConfig.stimuli.append({"Name": "input", "Pattern": pattern})
-    assert can_skip(predicate_env)
-
-
-@pytest.mark.parametrize("pattern", ["AFutureInput", None])
-def test_any_other_input_keeps_all_connections(predicate_env, pattern):
-    SimConfig.stimuli.append({"Name": "input", "Pattern": pattern})
-    assert not can_skip(predicate_env)
-
-
-def test_the_compatible_inputs_are_real_inputs():
-    """A misspelt input would keep all the connections: every one must be a registered input"""
+def test_every_input_is_classified():
     from neurodamus.stimulus_manager import StimulusManager
 
-    assert node_module.SKIP_COMPATIBLE_INPUTS - {"SynapseReplay"} <= set(
-        StimulusManager._stim_types
+    assert {"SynapseReplay", *StimulusManager._stim_types} == node_module.SKIP_COMPATIBLE_INPUTS
+
+
+def test_every_override_field_is_classified():
+    fields = {field.name for field in dataclasses.fields(ConnectionOverride)}
+    assert fields == node_module.SKIP_COMPATIBLE_OVERRIDE_FIELDS | KEEP_ALL_OVERRIDE_FIELDS
+
+
+def test_every_report_type_is_classified():
+    assert (
+        set(REPORT.__members__.values()) == node_module.SKIP_COMPATIBLE_REPORTS | KEEP_ALL_REPORTS
     )
 
 
-# Connection overrides: only the fields known not to need the silent connections
+def test_every_synapse_helper_is_classified():
+    hoc_dir = Path(node_module.__file__).parent / "data/hoc"
+    helpers = {path.stem.removesuffix("Helper") for path in hoc_dir.glob("*Helper.hoc")}
+    assert helpers == set(INERT_MECHANISMS) | KEEP_ALL_SYNAPSES
+    assert {None, *INERT_MECHANISMS} == node_module.SKIP_COMPATIBLE_SYNAPSES
 
 
+@pytest.mark.forked
 @pytest.mark.parametrize(
-    "fields",
-    [
-        {},
-        {"delay": 5.0},
-        {"synapse_configure": "%s.Use *= 0.5"},
-        {"synapse_delay_override": 1.0},
-        {"spont_minis": 0.0},
-        {"spont_minis": None},
-        {"modoverride": "DetAMPANMDA"},
-        {"modoverride": "DetGABAAB"},
-        {"neuromodulation_dtc": 10.0, "neuromodulation_strength": 2.0},
-    ],
+    ("mechanism", "inert"),
+    [*((mechanism, True) for mechanism in INERT_MECHANISMS.values()), ("GluSynapse", False)],
 )
-def test_overrides_that_allow_skipping(predicate_env, fields):
-    SimConfig.connections = [override_block(**fields)]
-    assert can_skip(predicate_env)
+def test_only_inert_synapses_are_skippable(mechanism, inert):
+    """Without any event, a skippable synapse carries no current, even on a depolarized cell"""
+    section = Nd.Section()
+    synapse = getattr(Nd, mechanism)(section(0.5))
+    clamp = Nd.SEClamp(section(0.5))
+    clamp.dur1, clamp.amp1 = 20.0, 0.0  # mV, where the VDCC of GluSynapse opens
+    current = Nd.Vector().record(synapse._ref_i)
+    Nd.finitialize(-65)
+    Nd.continuerun(20.0)
+    assert (current.abs().max() == 0) is inert
 
 
-@pytest.mark.parametrize(
-    "fields",
-    [
-        {"spont_minis": 0.1},
-        {"modoverride": "GluSynapse"},  # its VDCC current flows without any event
-        {"modoverride": "AFutureSynapse"},
-    ],
-)
-def test_overrides_that_keep_all_connections(predicate_env, fields):
-    SimConfig.connections = [override_block(), override_block(**fields)]
-    assert not can_skip(predicate_env)
+@pytest.fixture
+def skip(monkeypatch):
+    """Evaluate `Node._can_skip_unreplayed_connections` on a compatible fake configuration.
 
-
-def test_an_unknown_override_field_keeps_all_connections(predicate_env):
-    future = override_block()
-    future.a_future_field = 1.0
-    SimConfig.connections = [future]
-    assert not can_skip(predicate_env)
-
-
-def test_no_connection_overrides(predicate_env):
-    SimConfig.connections = []
-    assert can_skip(predicate_env)
-
-
-# Reports: only cell reports of variables that are not of synapses
-
-
-@pytest.mark.parametrize("report_type", ["compartment", "compartment_set", "summation", "lfp"])
-def test_reports_that_allow_skipping(predicate_env, report_type):
-    kind = getattr(libsonata.SimulationConfig.Report.Type, report_type)
-    SimConfig.reports = {"report": SimpleNamespace(type=kind, variable_name="v")}
-    assert can_skip(predicate_env)
-
-
-def test_synapse_report_keeps_all_connections_among_others(predicate_env):
-    types = libsonata.SimulationConfig.Report.Type
-    SimConfig.reports = {
-        "soma": SimpleNamespace(type=types.compartment, variable_name="v"),
-        "syn": SimpleNamespace(type=types.synapse, variable_name="g"),
+    Returns a function taking the changes to it: projection/input/override/report and the gates.
+    """
+    conf = {
+        "projections": {"virt": {"Type": ConnectionTypes.Synaptic}},
+        "stimuli": [{"Name": "replay", "Pattern": "SynapseReplay"}],
+        "connections": [],
+        "reports": {},
+        "cli_options": SimpleNamespace(restrict_features=list(Feature)),
     }
-    assert not can_skip(predicate_env)
+    for name, value in conf.items():
+        monkeypatch.setattr(SimConfig, name, value, raising=False)
+
+    def evaluate(projection=None, stim=None, override=None, report=None, **gates):
+        if projection is not None:
+            SimConfig.projections["other"] = {"Type": projection}
+        if stim is not None:
+            SimConfig.stimuli.append({"Name": "input", "Pattern": stim})
+        if override is not None:
+            conn = ConnectionOverride(name="o", source="Virt", destination="Bio", weight=1.0)
+            vars(conn).update(override)
+            SimConfig.connections.append(conn)
+        if report is not None:
+            SimConfig.reports["report"] = SimpleNamespace(type=report[0], variable_name=report[1])
+        node = SimpleNamespace(_n_cycles=gates.get("n_cycles", 1))
+        population = SimpleNamespace(virtual_source=gates.get("virtual", True))
+        manager = SimpleNamespace(current_population=population)
+        ptype = gates.get("ptype", ConnectionTypes.Synaptic)
+        return Node._can_skip_unreplayed_connections(node, ptype, manager)
+
+    return evaluate
 
 
-def test_a_report_of_an_unknown_type_keeps_all_connections(predicate_env):
-    SimConfig.reports = {"report": SimpleNamespace(type="a_future_type", variable_name="v")}
-    assert not can_skip(predicate_env)
+CASES = [
+    *(({"projection": ptype}, True) for ptype in node_module.SKIP_COMPATIBLE_PROJECTIONS),
+    *(({"projection": ptype}, False) for ptype in [*KEEP_ALL_PROJECTIONS, UNKNOWN]),
+    *(({"stim": pattern}, True) for pattern in node_module.SKIP_COMPATIBLE_INPUTS),
+    ({"stim": UNKNOWN}, False),
+    *(({"override": {f: 1.0}}, True) for f in node_module.SKIP_COMPATIBLE_OVERRIDE_FIELDS),
+    ({"override": {"spont_minis": 0.0}}, True),
+    ({"override": {"spont_minis": 0.1}}, False),
+    *(({"override": {"modoverride": h}}, True) for h in node_module.SKIP_COMPATIBLE_SYNAPSES),
+    *(({"override": {"modoverride": h}}, False) for h in [*KEEP_ALL_SYNAPSES, UNKNOWN]),
+    ({"override": {UNKNOWN: 1.0}}, False),
+    *(({"report": (kind, "v")}, True) for kind in node_module.SKIP_COMPATIBLE_REPORTS),
+    *(({"report": (kind, "v")}, False) for kind in [*KEEP_ALL_REPORTS, UNKNOWN]),
+    ({"report": (REPORT.summation, "i_membrane, IClamp")}, True),  # electrodes are not synapses
+    ({"report": (REPORT.compartment, "hh.ina, pas.i")}, True),
+    ({"report": (REPORT.compartment, "v, ProbAMPANMDA_EMS.g")}, False),
+    ({"report": (REPORT.summation, "ProbGABAAB_EMS")}, False),
+    ({"report": (REPORT.compartment, "ExpSyn.i")}, False),  # any NetCon target is a synapse
+]
 
 
-@pytest.mark.parametrize("report_type", ["compartment", "summation"])
-@pytest.mark.parametrize(
-    "variable_name",
-    ["ProbAMPANMDA_EMS.g", "ProbGABAAB_EMS", "v, ProbAMPANMDA_EMS.i", "ExpSyn.g"],
-)
-def test_reports_of_synapse_variables_keep_all_connections(
-    predicate_env, report_type, variable_name
-):
-    """Synapses receive NetCon events: a report on a variable of one needs them all"""
-    kind = getattr(libsonata.SimulationConfig.Report.Type, report_type)
-    SimConfig.reports = {"report": SimpleNamespace(type=kind, variable_name=variable_name)}
-    assert not can_skip(predicate_env)
+@pytest.mark.parametrize(("change", "skips"), CASES, ids=str)
+def test_each_part_of_the_simulation(skip, change, skips):
+    assert skip(**change) is skips
 
 
-@pytest.mark.parametrize(
-    "variable_name",
-    ["v", "i_membrane", "hh.ina", "pas.i, v", " v ", "i_membrane, IClamp", "SEClamp.i"],
-)
-def test_reports_of_other_variables_allow_skipping(predicate_env, variable_name):
-    """Electrodes are point processes, but not synapses"""
-    types = libsonata.SimulationConfig.Report.Type
-    SimConfig.reports = {
-        "report": SimpleNamespace(type=types.summation, variable_name=variable_name)
-    }
-    assert can_skip(predicate_env)
+def test_everything_compatible_at_once(skip):
+    for pattern in node_module.SKIP_COMPATIBLE_INPUTS:
+        SimConfig.stimuli.append({"Name": pattern, "Pattern": pattern})
+    assert skip(override={"delay": 1.0, "spont_minis": 0.0}, report=(REPORT.lfp, "v"))
 
 
-@pytest.mark.usefixtures("predicate_env")
+@pytest.mark.parametrize("ptype", list(ConnectionTypes))
+@pytest.mark.parametrize("virtual", [True, False])
+@pytest.mark.parametrize("n_cycles", [1, 2])
+@pytest.mark.parametrize("replay", [True, False])
+def test_gates(skip, ptype, virtual, n_cycles, replay):
+    if not replay:
+        SimConfig.cli_options.restrict_features = [Feature.Stimulus]
+    expected = ptype == ConnectionTypes.Synaptic and virtual and n_cycles == 1 and replay
+    assert skip(ptype=ptype, virtual=virtual, n_cycles=n_cycles) is expected
+
+
+@pytest.mark.usefixtures("skip")
 def test_the_reasons_are_given():
-    SimConfig.connections = [override_block(modoverride="GluSynapse")]
-    SimConfig.stimuli.append({"Name": "future", "Pattern": "AFutureInput"})
-    reasons = node_module.reasons_to_keep_all_connections()
-    assert reasons == [
-        "input future (AFutureInput)",
-        "connection override override: modoverride GluSynapse",
+    SimConfig.stimuli.append({"Name": "future", "Pattern": UNKNOWN})
+    SimConfig.connections.append(SimpleNamespace(name="plastic", modoverride="GluSynapse"))
+    assert node_module.reasons_to_keep_all_connections() == [
+        f"input future ({UNKNOWN})",
+        "connection override plastic: modoverride GluSynapse",
     ]
 
 
-# ----------------------------------------------------------------------
-# The helper that drops the ranges
-# ----------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "exc_minis, inh_minis, replayed_srcs, kept_starts",
-    [
-        (None, None, [0, 3], [0, 5]),
-        (None, None, [7], []),  # none of the connections is replayed
-        (None, None, [], []),  # nothing is replayed
-        (None, None, None, [0, 2, 3, 5]),  # not restricted
-        (0.1, None, [], [0, 2, 3, 5]),  # cell with exc minis
-        (None, 0.1, [], [0, 2, 3, 5]),  # cell with inh minis
-        (0.0, 0.0, [1], [2]),  # zero rates are no minis
-    ],
-)
-def test_drop_silent_ranges(exc_minis, inh_minis, replayed_srcs, kept_starts):
+def test_drop_silent_ranges_exhaustively():
+    """Every set of replayed sources, with and without minis: replayed or minis keep a connection"""
     from neurodamus.connection_manager import ConnectionManagerBase
 
-    cell = SimpleNamespace(exc_mini_frequency=exc_minis, inh_mini_frequency=inh_minis)
-    manager = SimpleNamespace(
-        _cell_manager=SimpleNamespace(get_cell=lambda _: cell),
-        _cur_population=SimpleNamespace(replayed_srcs=replayed_srcs),
-    )
-    # Four connections from sgids 0, 1, 2, 3, with 2, 1, 2, 1 synapses
-    sgids = np.array([0, 0, 1, 2, 2, 3])
+    sgids = np.array([0, 0, 1, 2, 2, 3])  # four connections, from sources 0, 1, 2, 3
     ranges = [(0, 2), (2, 3), (3, 5), (5, 6)]
-
-    kept = ConnectionManagerBase._drop_silent_ranges(manager, ranges, sgids, 7)
-
-    assert [start for start, _ in kept] == kept_starts
-
-
-def test_drop_silent_ranges_without_ranges():
-    from neurodamus.connection_manager import ConnectionManagerBase
-
-    cell = SimpleNamespace(exc_mini_frequency=None, inh_mini_frequency=None)
-    manager = SimpleNamespace(
-        _cell_manager=SimpleNamespace(get_cell=lambda _: cell),
-        _cur_population=SimpleNamespace(replayed_srcs=np.array([1, 2])),
-    )
-    assert ConnectionManagerBase._drop_silent_ranges(manager, [], np.array([]), 7) == []
+    minis_cases = [(None, None), (0.0, 0.0), (0.1, None), (None, 0.1), (0.1, 0.1)]
+    subsets = [s for n in range(6) for s in itertools.combinations([0, 1, 2, 3, 9], n)]
+    for replayed, (exc, inh) in itertools.product([None, *subsets], minis_cases):
+        cell = SimpleNamespace(exc_mini_frequency=exc, inh_mini_frequency=inh)
+        manager = SimpleNamespace(
+            _cell_manager=SimpleNamespace(get_cell=lambda _, c=cell: c),
+            _cur_population=SimpleNamespace(
+                replayed_srcs=None if replayed is None else np.array(replayed, dtype="int64")
+            ),
+        )
+        kept = ConnectionManagerBase._drop_silent_ranges(manager, ranges, sgids, 7)
+        keeps_all = replayed is None or bool(exc or inh)
+        expected = ranges if keeps_all else [r for r in ranges if sgids[r[0]] in replayed]
+        assert kept == expected, (replayed, exc, inh)
 
 
 def test_unrestricted_population_does_not_look_at_the_cell():
-    """Connections that are not restricted are never filtered, nor do they need the cells"""
     from neurodamus.connection_manager import ConnectionManagerBase
 
     def fail(_):
@@ -634,6 +543,33 @@ def test_unrestricted_population_does_not_look_at_the_cell():
     )
     ranges = [(0, 1)]
     assert ConnectionManagerBase._drop_silent_ranges(manager, ranges, np.array([0]), 0) is ranges
+
+
+@pytest.mark.parametrize(
+    ("spikes", "stims", "expected"),
+    [
+        ({"a": {"Virt": [3, 1, 3]}}, ["a"], [1, 3]),
+        ({"a": {"Virt": [1]}, "b": {"Virt": [2, 1]}}, ["a", "b"], [1, 2]),  # the union
+        ({"a": {"Other": [1]}}, ["a"], []),  # another population
+        ({"a": {"Virt": [1]}}, [], []),  # no replay input
+    ],
+)
+def test_replayed_sources_are_those_of_every_replay_input(tmp_path, spikes, stims, expected):
+    from neurodamus.connection_manager import SynapseRuleManager
+
+    paths = {}
+    for name, by_population in spikes.items():
+        paths[name] = tmp_path / f"{name}.h5"
+        with h5py.File(paths[name], "w") as h5:
+            for population, ids in by_population.items():
+                h5[f"spikes/{population}/node_ids"] = np.array(ids, dtype="uint64")
+                h5[f"spikes/{population}/timestamps"] = np.ones(len(ids))
+                h5[f"spikes/{population}/timestamps"].attrs["units"] = "ms"
+    inputs = [{"Pattern": "SynapseReplay", "SpikeFile": str(paths[name])} for name in stims]
+    inputs.append({"Pattern": "Linear", "SpikeFile": str(next(iter(paths.values())))})  # ignored
+    manager = SimpleNamespace(_cur_population=SimpleNamespace(src_pop_name="Virt"))
+    SynapseRuleManager.skip_unreplayed_connections(manager, inputs)
+    npt.assert_array_equal(manager._cur_population.replayed_srcs, expected)
 
 
 # ----------------------------------------------------------------------

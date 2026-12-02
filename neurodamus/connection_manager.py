@@ -1070,7 +1070,7 @@ class SynapseRuleManager(ConnectionManagerBase):
             for stim in stimuli
             if stim["Pattern"] == "SynapseReplay"
         ]
-        pop.replayed_srcs = np.concatenate([np.empty(0, dtype="int64"), *spiking])
+        pop.replayed_srcs = np.unique(np.concatenate([np.empty(0, dtype="int64"), *spiking]))
         logging.info(
             " * Creating connections only from %d replayed sources", len(pop.replayed_srcs)
         )

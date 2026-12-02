@@ -285,7 +285,7 @@ SKIP_COMPATIBLE_PROJECTIONS = frozenset({ConnectionTypes.Synaptic, ConnectionTyp
 #: Synapse helpers (``modoverride``, None for the default ones) whose mechanisms carry no current
 #: and change no state until a presynaptic event arrives. Not GluSynapse: its VDCC current
 #: follows the postsynaptic voltage.
-SKIP_COMPATIBLE_SYNAPSES = frozenset({None, "AMPANMDA", "GABAAB", "DetAMPANMDA", "DetGABAAB"})
+SKIP_COMPATIBLE_SYNAPSES = frozenset({None, "AMPANMDA", "GABAAB"})
 
 #: Inputs (``Pattern``) that act on the membrane, not on the synapses
 SKIP_COMPATIBLE_INPUTS = frozenset(

@@ -120,7 +120,7 @@ A cell with ``exc_mini_frequency`` or ``inh_mini_frequency`` greater than zero i
 Connections are only skipped when every part of the simulation is known not to need the silent ones, so that anything new or unknown keeps all the connections:
 
 - Projections: only ``chemical`` and ``electrical`` edges. Neuromodulatory edges attach to the closest synapse of a cell, which must exist; astrocytes and other types are not known to be safe.
-- Synapses: only the default helpers and the ``modoverride`` ``DetAMPANMDA`` and ``DetGABAAB``, whose mechanisms carry no current until an event arrives. ``GluSynapse`` does: its VDCC current follows the voltage of the cell.
+- Synapses: only the default helpers (``AMPANMDA``, ``GABAAB``), whose mechanisms carry no current until an event arrives. ``GluSynapse`` does: its VDCC current follows the voltage of the cell.
 - Inputs: ``synapse_replay`` and the inputs that act on the membrane (clamps, noise, pulses, the extracellular field, the replay of a compartment report).
 - ``connection_overrides``: ``weight``, ``delay``, ``synapse_configure``, ``synapse_delay_override``, the neuromodulation parameters, ``spont_minis`` of zero and the ``modoverride`` above.
 - Reports: of type ``compartment``, ``compartment_set``, ``summation`` or ``lfp``, and of no variable of a mechanism that receives events (a synapse). Electrode currents such as ``IClamp`` do not count.
