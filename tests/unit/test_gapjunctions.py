@@ -225,3 +225,102 @@ def test_gap_junction_corrections_find_holding_current(capsys, create_tmp_simula
         data = pickle.load(f)
     assert list(data.keys()) == [1, 2]
     assert len(data[1]) == 501
+
+
+
+# Gap junction corrections from the nodes file: `gj_g_pas` and `gj_holding_current`
+# (nodes_C_gj_corrections.h5: cells 0 and 2, coupled by gap junctions, are corrected; cell 1 is NaN)
+def _gj_corrections_config(network="circuit_config_gj_corrections.json", **extra):
+    return {
+        "simconfig_fixture": "ringtest_baseconfig",
+        "extra_config": {"network": str(RINGTEST_DIR / network), "node_set": "Ring:C", **extra},
+    }
+
+
+def _assert_g_pas(cellref, value):
+    for sec in cellref.all:
+        for seg in sec:
+            npt.assert_allclose(seg.g_pas, value, rtol=1e-6)
+
+
+def _assert_template_g_pas(cellref):
+    """TestCell.hoc: g_pas = 0 on the soma, 0.001 on the dendrites"""
+    for sec in cellref.all:
+        for seg in sec:
+            assert seg.g_pas == (0 if "soma" in sec.name() else 0.001)
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file", [_gj_corrections_config()], indirect=True
+)
+def test_gap_junction_node_corrections(capsys, create_tmp_simulation_config_file):
+    """Corrections from the nodes file are applied when the electrical edges are instantiated"""
+    nd = Neurodamus(create_tmp_simulation_config_file)
+
+    cell_manager = nd.circuits.get_node_manager("RingC")
+    _assert_g_pas(cell_manager.getCell(0), 0.033)
+    _assert_template_g_pas(cell_manager.getCell(1))  # NaN: template value kept
+    _assert_g_pas(cell_manager.getCell(2), 0.044)
+
+    gj_manager = nd.circuits.get_edge_manager("RingC", "RingC", GapJunctionManager)
+    assert sorted(gj_manager.holding_ic_per_gid) == [0, 2]
+    for gid, amp in ((0, -0.00108486), (2, -0.002)):
+        iclamp = gj_manager.holding_ic_per_gid[gid]
+        assert iclamp.get_segment().sec == cell_manager.getCell(gid).soma[0]
+        npt.assert_allclose(iclamp.delay, 0)
+        npt.assert_allclose(iclamp.dur, 9e9)
+        npt.assert_allclose(iclamp.amp, amp, rtol=1e-6)
+
+    # gap junction conductances are untouched
+    connection = next(gj_manager.get_connections(post_gids=[2], pre_gids=[0]))
+    assert connection.synapses[0].g == 100
+
+    assert re.search(
+        r"Gap junction node corrections on RingC: gj_g_pas=2 cells, gj_holding_current=2 cells",
+        capsys.readouterr().out,
+    )
+    nd.run()
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file",
+    [_gj_corrections_config(network="circuit_config_gj_corrections_no_electrical.json")],
+    indirect=True,
+)
+def test_gap_junction_node_corrections_without_gap_junctions(capsys, create_tmp_simulation_config_file):
+    """Without electrical edges the columns are ignored"""
+    nd = Neurodamus(create_tmp_simulation_config_file)
+
+    assert nd.circuits.get_edge_manager("RingC", "RingC", GapJunctionManager) is None
+    cell_manager = nd.circuits.get_node_manager("RingC")
+    for gid in range(3):
+        _assert_template_g_pas(cell_manager.getCell(gid))
+    assert "Gap junction node corrections" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file",
+    [_gj_corrections_config(beta_features={
+        "gapjunction_target_population": "RingC",
+        "gjc": 0.2,
+        "load_g_pas_file": str(RINGTEST_DIR / "gapjunctions" / "test_g_pas_passive.hdf5"),
+    })],
+    indirect=True,
+)
+def test_gap_junction_node_corrections_legacy_precedence(capsys, create_tmp_simulation_config_file):
+    """A legacy beta_features file takes precedence over the matching node attribute only"""
+    nd = Neurodamus(create_tmp_simulation_config_file)
+
+    # g_pas from the legacy file (cell 1 only), not from gj_g_pas
+    cell_manager = nd.circuits.get_node_manager("RingC")
+    _assert_template_g_pas(cell_manager.getCell(0))
+    _assert_g_pas(cell_manager.getCell(1), 0.033)
+    _assert_template_g_pas(cell_manager.getCell(2))
+    # holding current from gj_holding_current
+    gj_manager = nd.circuits.get_edge_manager("RingC", "RingC", GapJunctionManager)
+    assert sorted(gj_manager.holding_ic_per_gid) == [0, 2]
+
+    assert re.search(
+        r"Population RingC: legacy beta_features file used instead of gj_g_pas",
+        capsys.readouterr().out,
+    )

@@ -119,6 +119,25 @@ def make_ringtest_nodes():
     make_nodes(filename="nodes_C.h5", name="RingC", count=3, wanted_attributes=wanted)
 
 
+def make_ringtest_gj_corrections_nodes():
+    """RingC nodes with gap junction corrections on the gap-junction coupled cells 0 and 2"""
+    nan = float("nan")
+    wanted = {
+        "node_type_id": -1,
+        "model_template": "hoc:TestCell",
+        "mtype": "MTYPE0",
+        "etype": "ETYPE1",
+        "x": it.count(3),
+        "y": it.count(4),
+        "z": it.count(5),
+        "morphology": "cell_small",
+        "dynamics_params/gj_g_pas": [0.033, nan, 0.044],
+        "dynamics_params/gj_holding_current": [-0.00108486, nan, -0.002],
+    }
+    make_nodes(
+        filename="nodes_C_gj_corrections.h5", name="RingC", count=3, wanted_attributes=wanted)
+
+
 def make_ringtest_edges():
     edges = Edges("RingA", "RingA", "chemical", [(0, 1), (1, 2), (2, 0)])
     wanted_attributes = {
@@ -250,5 +269,6 @@ def make_ringtest_edges():
 
 if __name__ == "__main__":
     make_ringtest_nodes()
+    make_ringtest_gj_corrections_nodes()
     make_ringtest_edges()
     make_lfp_weights()
