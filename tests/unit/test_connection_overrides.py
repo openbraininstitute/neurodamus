@@ -17,7 +17,6 @@ from scipy.signal import find_peaks
 from tests import utils
 from tests.conftest import RINGTEST_DIR
 
-from neurodamus.core.configuration import ConfigurationError
 from neurodamus.io.sonata_config import SonataConfig
 from neurodamus.io.synapse_reader import SonataReader
 from neurodamus import Neurodamus
@@ -385,10 +384,12 @@ def test_override_globals(create_tmp_simulation_config_file):
         },
     },
 ], indirect=True)
-def test_no_partial_weight0_override(create_tmp_simulation_config_file):
-    with pytest.raises(ConfigurationError,
-                       match="Partial Weight=0 override is not supported: Conn All->All"):
-        Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+def test_partial_weight0_override(create_tmp_simulation_config_file):
+    """Only RingA gets a weight back, at t=10: only its edges are created"""
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    _check_edges(nd, dict.fromkeys(RING_A, 0), missing=RINGTEST_EDGES[3:])
+    nd.solve(11.0)
+    _check_edges(nd, dict.fromkeys(RING_A, 0.1), missing=RINGTEST_EDGES[3:], after_run=True)
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [
@@ -793,9 +794,9 @@ def test_an_override_without_weight_keeps_the_earlier_weight(
 def test_an_override_without_weight_does_not_reconnect(
     unset_weights, create_tmp_simulation_config_file
 ):
-    """RingA keeps weight 0. Only "off" matches the other pathways, so they are not created"""
+    """No block gives a weight back after "off", so no edge is created"""
     nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
-    _check_edges(nd, dict.fromkeys(RING_A, 0), missing=RINGTEST_EDGES[3:])
+    _check_edges(nd, missing=RINGTEST_EDGES)
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [
@@ -961,6 +962,11 @@ def test_the_reader_reads_the_parameters_of_every_modoverride(glu_ringtest_dir):
 
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [
     pytest.param(_glu_ringtest(GLU_A_TO_A), id="modoverride"),
+    pytest.param(_glu_ringtest(
+        GLU_A_TO_A,
+        {"name": "off", "source": "Mosaic", "target": "Mosaic", "weight": 0},
+        {"name": "on", "source": "RingA", "target": "RingA", "weight": 1, "delay": 5},
+    ), id="reconnect after a disconnect"),
 ], indirect=True)
 def test_the_reader_reads_no_modoverride_parameters_after_creating_the_connections(
     create_tmp_simulation_config_file,
@@ -973,3 +979,109 @@ def test_the_reader_reads_no_modoverride_parameters_after_creating_the_connectio
     reader = node.circuits.get_edge_manager("RingA", "RingA")._synapse_reader
     assert reader._extra_fields == set()
     assert reader._extra_scale_vars == []
+
+
+# After a block setting weight 0 on every edge of a population (a full disconnect), only the
+# edges that a block gives a weight back are created.
+
+OFF = {"name": "off", "source": "Mosaic", "target": "Mosaic", "weight": 0}
+
+
+@pytest.mark.parametrize(("create_tmp_simulation_config_file", "weights", "later_weights"), [
+    pytest.param(
+        _ringtest(OFF, {"name": "on", "source": "RingA_Cell0", "target": "RingA",
+                        "weight": 0.5, "delay": 5}),
+        {A0_TO_A1: 0}, {A0_TO_A1: 0.5}, id="delayed, part of RingA"),
+    pytest.param(
+        _ringtest(OFF, {"name": "on", "source": "RingA", "target": "RingA", "weight": 0.5}),
+        dict.fromkeys(RING_A, 0.5), dict.fromkeys(RING_A, 0.5), id="without delay, RingA"),
+    pytest.param(
+        _ringtest({"name": "on", "source": "RingA", "target": "RingA", "weight": 2, "delay": 5},
+                  OFF),
+        dict.fromkeys(RING_A, 0), dict.fromkeys(RING_A, 2), id="delayed, before the disconnect"),
+    pytest.param(
+        _ringtest(OFF, {"name": "on", "source": "RingA", "target": "RingA", "weight": 1},
+                  {**OFF, "name": "off2"},
+                  {"name": "on2", "source": "RingA_Cell0", "target": "RingA", "weight": 1,
+                   "delay": 5}),
+        {A0_TO_A1: 0}, {A0_TO_A1: 1}, id="after the last of two disconnects"),
+], indirect=["create_tmp_simulation_config_file"])
+def test_a_full_disconnect_creates_only_the_reconnected_edges(
+    create_tmp_simulation_config_file, weights, later_weights
+):
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    missing = [edge for edge in RINGTEST_EDGES if edge not in weights]
+    _check_edges(nd, weights, missing=missing)
+    nd.solve(6.0)
+    _check_edges(nd, later_weights, missing=missing, after_run=True)
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    pytest.param(_ringtest(OFF), id="alone"),
+    pytest.param(_ringtest({"name": "on", "source": "RingA", "target": "RingA", "weight": 2},
+                           OFF), id="a weight before the disconnect"),
+    pytest.param(_ringtest(OFF, {"name": "on", "source": "RingA", "target": "RingA",
+                                 "weight": 0, "delay": 5}), id="a delayed weight 0"),
+    pytest.param(_ringtest(OFF, {"name": "on", "source": "RingA", "target": "RingA",
+                                 "weight": 1}, {**OFF, "name": "off2"}),
+                 id="a weight before a second disconnect"),
+], indirect=True)
+def test_a_full_disconnect_without_reconnect_creates_no_edge(create_tmp_simulation_config_file):
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    _check_edges(nd, missing=RINGTEST_EDGES)
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    _ringtest({"name": "A0->A", "source": "RingA_Cell0", "target": "RingA", "weight": 0},
+              {"name": "on", "source": "RingA_Cell0", "target": "RingA:oneCell", "weight": 1,
+               "delay": 5}),
+], indirect=True)
+def test_a_partial_reconnect_after_a_partial_disconnect(create_tmp_simulation_config_file):
+    """Before, a partial override of a weight-0 block was refused"""
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    _check_edges(nd, {A0_TO_A1: 0})
+    nd.solve(6.0)
+    _check_edges(nd, after_run=True)
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    _ringtest({"name": "A->B", "source": "RingA", "target": "RingB", "modoverride": "GABAAB"},
+              OFF, {"name": "on", "source": "RingA", "target": "RingB", "weight": 1, "delay": 5}),
+], indirect=True)
+def test_reconnected_synapses_keep_the_modoverride_of_a_block_before_the_disconnect(
+    create_tmp_simulation_config_file,
+):
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    a0_to_b0 = RINGTEST_EDGES[5]
+    _check_edges(nd, {a0_to_b0: 0}, missing=RINGTEST_EDGES[:5])
+    _, nclist, edges, selection = _netcons(nd, *a0_to_b0)
+    utils.check_synapses(nclist, edges, selection, hname="ProbGABAAB_EMS")
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    pytest.param(_glu_ringtest(GLU_A_TO_A, OFF, {"name": "on", "source": "RingA",
+                                                 "target": "RingA", "weight": 1, "delay": 5}),
+                 id="from a block before the disconnect"),
+    pytest.param(_glu_ringtest(OFF, {**GLU_A_TO_A, "weight": 1}),
+                 id="from the reconnecting block"),
+], indirect=True)
+def test_reconnected_synapses_read_their_modoverride_parameters(
+    create_tmp_simulation_config_file,
+):
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    for edge in RING_A:
+        _check_glu_synapses(nd, edge)
+    for edge in RINGTEST_EDGES[3:]:
+        assert len(_netcons(nd, *edge)[1]) == 0, edge
+
+
+@pytest.mark.parametrize(("create_tmp_simulation_config_file", "synapses"), [
+    pytest.param(_ringtest(OFF), 0, id="disconnect"),
+    pytest.param(_ringtest(OFF, {"name": "on", "source": "RingA_Cell0", "target": "RingA",
+                                 "weight": 1, "delay": 5}), 1, id="partial reconnect"),
+    pytest.param(_ringtest(OFF, {"name": "on", "source": "RingA", "target": "RingA",
+                                 "weight": 1}), 3, id="reconnect of RingA"),
+], indirect=["create_tmp_simulation_config_file"])
+def test_dry_run_counts_only_the_reconnected_edges(create_tmp_simulation_config_file, synapses):
+    nd = Neurodamus(create_tmp_simulation_config_file, dry_run=True)
+    assert sum(nd._dry_run_stats.synapse_counts.values()) == synapses

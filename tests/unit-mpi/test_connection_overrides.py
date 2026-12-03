@@ -55,3 +55,27 @@ def test_a_single_weight0_override(create_tmp_simulation_config_file, ring_a_wei
     assert _all_ranks_weights(nd, "RingA", "RingA") == ring_a_weights
     assert _all_ranks_weights(nd, "RingB", "RingB") == {(0, 1): 1, (1, 0): 1}
     assert _all_ranks_weights(nd, "RingA", "RingB") == {(0, 0): 1}
+
+
+OFF = {"name": "off", "source": "Mosaic", "target": "Mosaic", "weight": 0}
+
+
+@pytest.mark.parametrize(("create_tmp_simulation_config_file", "ring_a_weights"), [
+    pytest.param(
+        _ringtest(OFF, {"name": "on", "source": "RingA_Cell0", "target": "RingA", "weight": 1,
+                        "delay": 5}),
+        {(0, 1): 0}, id="delayed, from part of RingA"),
+    pytest.param(
+        _ringtest(OFF, {"name": "on", "source": "Mosaic", "target": "RingA:oneCell",
+                        "weight": 0.5}),
+        {(0, 1): 0.5}, id="onto part of RingA"),
+    pytest.param(_ringtest(OFF), {}, id="none"),
+], indirect=["create_tmp_simulation_config_file"])
+@pytest.mark.mpi(ranks=2)
+def test_a_reconnect_after_a_full_disconnect(
+    create_tmp_simulation_config_file, ring_a_weights, mpi_ranks
+):
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    assert _all_ranks_weights(nd, "RingA", "RingA") == ring_a_weights
+    assert _all_ranks_weights(nd, "RingB", "RingB") == {}
+    assert _all_ranks_weights(nd, "RingA", "RingB") == {}

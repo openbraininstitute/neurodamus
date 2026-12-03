@@ -375,8 +375,9 @@ class ConnectionManagerBase:
         Every edge is created: 'Connection' blocks only adjust the edges they match, as
         SONATA prescribes for connection_overrides. The blocks with a modoverride create
         their pathways first, to read its parameters, then the remaining edges are created.
-        The exception is a single block setting weight=0 from t=0 on every edge
-        of the population: then no edge is created.
+        The exception is a block setting weight=0 from t=0 on every edge of the population:
+        then only the edges that a block gives a weight back are created, and none if no
+        block does.
 
         NOTE: All connections respecting the src_target are retrieved
         and created, even if they use src cells which are NOT instantiated.
@@ -400,9 +401,11 @@ class ConnectionManagerBase:
             for conn in SimConfig.connections
             if self._target_manager.pathways_overlap(conn, this_pathway)
         ]
-        # A single block setting weight=0 on every edge: skip synapse creation entirely
-        if len(matching_conns) == 1 and self._zero_weight_on_all_edges(matching_conns[0]):
-            logging.warning("SKIPPING Connection create since they have invariably weight=0")
+        disconnects = [
+            i for i, conn in enumerate(matching_conns) if self._zero_weight_on_all_edges(conn)
+        ]
+        if disconnects:
+            self._create_reconnected(matching_conns, disconnects[-1], get_conn_stats)
             return
 
         # The dry run counts every edge, whichever blocks match it
@@ -425,10 +428,37 @@ class ConnectionManagerBase:
         a later block may give them another modoverride. So the parameters of every
         modoverride are read, and cleared for the edges no such block matches.
         """
-        for conn in conn_confs:
-            self._synapse_reader.configure_override(conn.modoverride)
+        self._read_modoverrides(conn_confs)
         for conn in conn_confs:
             self.connect_group(conn.source, conn.destination, mod_override=conn.modoverride)
+        self._synapse_reader.clear_overrides()
+
+    def _read_modoverrides(self, conn_confs):
+        """Read the parameters of the modoverrides of these blocks, until cleared"""
+        for conn in conn_confs:
+            self._synapse_reader.configure_override(conn.modoverride)
+
+    def _create_reconnected(self, matching_conns, disconnect_index, get_conn_stats):
+        """Create only the edges that get a weight back after a block disconnects every edge.
+
+        Those are the edges of the blocks setting a weight after the disconnect, and of the
+        delayed blocks setting one, which apply at their time wherever they are.
+        """
+        reconnects = [
+            conn
+            for i, conn in enumerate(matching_conns)
+            if _sets_nonzero_weight(conn) and (conn.delay or i > disconnect_index)
+        ]
+        if not reconnects:
+            logging.warning("SKIPPING Connection create since they have invariably weight=0")
+            return
+
+        logging.info("Creating the connections of %d groups after a disconnect", len(reconnects))
+        if not get_conn_stats:
+            # The synapses may get the modoverride of any block without delay
+            self._read_modoverrides(conn for conn in matching_conns if not conn.delay)
+        for conn in reconnects:
+            self.connect_group(conn.source, conn.destination, get_conn_stats=get_conn_stats)
         self._synapse_reader.clear_overrides()
 
     def _zero_weight_on_all_edges(self, conn_conf):
@@ -973,6 +1003,11 @@ class ConnectionManagerBase:
 # ##############
 # Helper methods
 # ##############
+
+
+def _sets_nonzero_weight(conn_conf):
+    """Whether a Connection block sets a weight other than 0"""
+    return conn_conf.weight is not None and not np.isclose(conn_conf.weight, 0.0)
 
 
 def edge_node_pop_names(edge_file, edge_pop_name, src_pop_name=None, dst_pop_name=None) -> tuple:
