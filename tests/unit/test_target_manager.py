@@ -106,3 +106,22 @@ def test_get_point_list_invalid_section_local_ids(create_tmp_simulation_config_f
             section_type=Sections.all,
             section_local_ids=[0],
         )
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file",
+    [{"simconfig_fixture": "ringtest_baseconfig"}],
+    indirect=True,
+)
+def test_has_whole_population(create_tmp_simulation_config_file):
+    n = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    target_manager = n.target_manager
+    assert target_manager._nodeset_reader.population_size("RingA") == 3
+    assert target_manager._nodeset_reader.population_size("RingC") is None  # Not in the circuit
+
+    assert target_manager.has_whole_population("RingA", "RingA")
+    assert target_manager.has_whole_population("Mosaic", "RingA")
+    assert target_manager.has_whole_population("Mosaic", "RingB")
+    assert not target_manager.has_whole_population("RingA:oneCell", "RingA")
+    assert not target_manager.has_whole_population("RingA", "RingB")
+    assert not target_manager.has_whole_population("Ring:C", "RingC")

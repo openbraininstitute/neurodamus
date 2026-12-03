@@ -123,11 +123,19 @@ def test_synapses_params():
 
     # 2) get values from NEURON
     post_cell = n.circuits.global_manager.get_cellref(post_L5_PC)
-    # here we collect all synapses for the post cell
+    # The post cell also gets synapses from cells no Connection block names: skip those
+    pre_gids = {
+        int(gid)
+        for target in ("pre_L5_BC", "pre_L5_PC")
+        for gid in n.target_manager.get_target(target).gids(raw_gids=False)
+    }
+    # here we collect the synapses of the two pathways for the post cell
     match_index = re.compile(r"\[[0-9]+\]$")
     synlist = {}
     for nc in Nd.h.cvode.netconlist("", post_cell, ""):
         if nc.precell() is not None:  # minis netcons only
+            continue
+        if nc.srcgid() not in pre_gids:
             continue
         syn = nc.syn()
         syntype = match_index.sub("", syn.hname())

@@ -4,7 +4,9 @@ Reference:
 https://sonata-extension.readthedocs.io/en/latest/sonata_simulation.html#connection-overrides
 """
 
+import json
 import logging
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -13,6 +15,7 @@ from scipy.signal import find_peaks
 from tests import utils
 
 from neurodamus.core.configuration import ConfigurationError
+from neurodamus.io.sonata_config import SonataConfig
 from neurodamus import Neurodamus
 from neurodamus.core import NeuronWrapper as Nd
 from neurodamus.connection import NetConType
@@ -518,3 +521,301 @@ def test_overriding_chain_warning2(create_tmp_simulation_config_file, monkeypatc
     captured = "\n".join(record.getMessage() for record in captured)
 
     assert all(msg in captured for msg in required_messages)
+
+
+# Overrides only adjust the edges they match: every other edge is created as in the circuit,
+# and an override changes only the fields it sets.
+# The ringtest edges are RingA 0->1->2->0, RingB 0<->1 and RingA 0 -> RingB 0.
+
+RINGTEST_EDGES = (
+    ("RingA", 0, "RingA", 1),
+    ("RingA", 1, "RingA", 2),
+    ("RingA", 2, "RingA", 0),
+    ("RingB", 0, "RingB", 1),
+    ("RingB", 1, "RingB", 0),
+    ("RingA", 0, "RingB", 0),
+)
+RING_A = RINGTEST_EDGES[:3]
+A0_TO_A1 = RINGTEST_EDGES[0]
+
+
+def _ringtest(*overrides, simconfig_fixture="ringtest_baseconfig", **extra_config):
+    """The create_tmp_simulation_config_file parameters of the ringtest with these overrides"""
+    return {
+        "simconfig_fixture": simconfig_fixture,
+        "extra_config": {
+            "target_simulator": "NEURON",
+            "node_set": "Mosaic",
+            "connection_overrides": list(overrides),
+            **extra_config,
+        },
+    }
+
+
+def _netcons(nd, src_pop, src_raw_gid, tgt_pop, tgt_raw_gid):
+    """The netcons of an edge, with the edge data check_netcons compares them to"""
+    src_gid, tgt_gid, edges, selection = utils.get_edge_data(
+        nd, src_pop, src_raw_gid, tgt_pop, tgt_raw_gid)
+    nclist = Nd.cvode.netconlist(nd._pc.gid2cell(src_gid), nd._pc.gid2cell(tgt_gid), "")
+    return src_gid, nclist, edges, selection
+
+
+def _check_edges(nd, weights=None, missing=(), after_run=False, **kwargs):
+    """Every ringtest edge but the missing ones is created, with weight weights.get(edge, 1).
+
+    After a run, the netcons hold the voltage of their source cell rather than v_init.
+    """
+    weights = weights or {}
+    for edge in RINGTEST_EDGES:
+        src_gid, nclist, edges, selection = _netcons(nd, *edge)
+        if edge in missing:
+            assert len(nclist) == 0, edge
+            continue
+        if after_run:
+            kwargs["v_init"] = nd._pc.gid2cell(src_gid).soma[0](0.5).v
+        utils.check_netcons(src_gid, nclist, edges, selection,
+                            weight=weights.get(edge, 1), **kwargs)
+
+
+def _ring_a_connections(nd):
+    return list(nd.circuits.get_edge_manager("RingA", "RingA").all_connections())
+
+
+@pytest.fixture
+def ringtest_nodesets_baseconfig(ringtest_baseconfig, tmp_path):
+    """The ringtest, with node sets naming RingA by node ids"""
+    nodesets = json.loads(Path(ringtest_baseconfig["node_sets_file"]).read_text())
+    nodesets["RingA_by_ids"] = {"population": "RingA", "node_id": [0, 1, 2]}
+    nodesets["RingA_Cells01"] = {"population": "RingA", "node_id": [0, 1]}
+    nodesets_file = tmp_path / "nodesets.json"
+    nodesets_file.write_text(json.dumps(nodesets))
+    return dict(ringtest_baseconfig, node_sets_file=str(nodesets_file))
+
+
+@pytest.fixture
+def unset_weights(monkeypatch):
+    """Leave the weight of the overrides named "unset..." unset.
+
+    libsonata gives an override without weight the weight 1, until
+    openbraininstitute/libsonata#76 leaves it unset (None).
+    """
+    parsed_connects = SonataConfig.parsedConnects
+
+    def without_weights(self):
+        conns = parsed_connects.fget(self)
+        for conn in conns:
+            if conn.name.startswith("unset"):
+                conn.weight = None
+        return conns
+
+    monkeypatch.setattr(SonataConfig, "parsedConnects", property(without_weights))
+
+
+@pytest.mark.parametrize(("create_tmp_simulation_config_file", "weights"), [
+    pytest.param(
+        _ringtest({"name": "A0->A", "source": "RingA_Cell0", "target": "RingA",
+                   "synapse_configure": "%s.Fac = 1001.1"}),
+        {}, id="synapse_configure on part of RingA"),
+    pytest.param(
+        _ringtest({"name": "A0->A", "source": "RingA_Cell0", "target": "RingA", "weight": 0}),
+        {A0_TO_A1: 0}, id="weight 0 from part of RingA"),
+    pytest.param(
+        _ringtest({"name": "M->A1", "source": "Mosaic", "target": "RingA:oneCell", "weight": 0}),
+        {A0_TO_A1: 0}, id="weight 0 onto part of RingA"),
+    pytest.param(
+        _ringtest({"name": "A->A1", "source": "RingA", "target": "RingA:oneCell",
+                   "weight": 0.5}),
+        {A0_TO_A1: 0.5}, id="weight onto part of RingA"),
+    pytest.param(
+        _ringtest({"name": "A->A", "source": "RingA", "target": "RingA", "weight": 0,
+                   "delay": 5}),
+        {}, id="delayed weight 0 on RingA"),
+    pytest.param(
+        _ringtest({"name": "A->B", "source": "RingA", "target": "RingB", "spont_minis": 200}),
+        {}, id="spont_minis on the projection"),
+    pytest.param(
+        _ringtest({"name": "A01->A", "source": "RingA_Cells01", "target": "RingA", "weight": 0},
+                  simconfig_fixture="ringtest_nodesets_baseconfig"),
+        {A0_TO_A1: 0, RINGTEST_EDGES[1]: 0}, id="weight 0 from two thirds of RingA"),
+], indirect=["create_tmp_simulation_config_file"])
+def test_edges_outside_the_overrides_are_created(create_tmp_simulation_config_file, weights):
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    _check_edges(nd, weights)
+
+
+@pytest.mark.parametrize(("create_tmp_simulation_config_file", "missing"), [
+    pytest.param(
+        _ringtest({"name": "M->M", "source": "Mosaic", "target": "Mosaic", "weight": 0}),
+        RINGTEST_EDGES, id="Mosaic"),
+    pytest.param(
+        _ringtest({"name": "A->A", "source": "RingA", "target": "RingA", "weight": 0}),
+        RING_A, id="RingA"),
+    pytest.param(
+        _ringtest({"name": "A->M", "source": "RingA", "target": "Mosaic", "weight": 0}),
+        RING_A + RINGTEST_EDGES[5:], id="from RingA"),
+    pytest.param(
+        _ringtest({"name": "A->A", "source": "RingA_by_ids", "target": "RingA", "weight": 0},
+                  simconfig_fixture="ringtest_nodesets_baseconfig"),
+        RING_A, id="RingA by node ids"),
+], indirect=["create_tmp_simulation_config_file"])
+def test_a_single_weight0_override_of_a_whole_population_creates_no_edge(
+    create_tmp_simulation_config_file, missing
+):
+    """The edges would have weight 0 throughout, so they are not created at all"""
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    _check_edges(nd, missing=missing)
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    _ringtest(
+        {"name": "off", "source": "RingA", "target": "RingA", "weight": 0},
+        {"name": "on", "source": "RingA", "target": "RingA", "weight": 1, "delay": 5},
+    ),
+], indirect=True)
+def test_disconnect_then_reconnect_creates_the_whole_pathway(create_tmp_simulation_config_file):
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    _check_edges(nd, dict.fromkeys(RING_A, 0))
+    nd.solve(6.0)
+    _check_edges(nd, after_run=True)
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    _ringtest(
+        {"name": "A0->A", "source": "RingA_Cell0", "target": "RingA", "weight": 0},
+        inputs={"stim": {"module": "pulse", "input_type": "current_clamp", "delay": 5,
+                         "duration": 1, "node_set": "RingA:oneCell",
+                         "represents_physical_electrode": True,
+                         "amp_start": 10, "width": 1, "frequency": 1}},
+    ),
+], indirect=True)
+def test_edges_outside_the_overrides_carry_spikes(create_tmp_simulation_config_file):
+    """RingA cell 1 spikes, and cell 2 responds through the edge 1->2 no override matches"""
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    ring_a = nd.circuits.get_node_manager("RingA")
+    traces = {}
+    for raw_gid in (1, 2):
+        traces[raw_gid] = Nd.Vector()
+        cell = ring_a.get_cell(ring_a.local_nodes.offset + raw_gid)
+        traces[raw_gid].record(cell._cellref.soma[0](0.5)._ref_v)
+    Nd.finitialize()  # reinit for the recordings to be registered
+    nd.run()
+
+    v_rest = {raw_gid: trace[49] for raw_gid, trace in traces.items()}  # just before 5 ms
+    assert max(traces[1]) > 0  # the stimulated cell spikes
+    assert max(traces[2]) - v_rest[2] > 1  # mV: an EPSP
+
+
+@pytest.mark.parametrize(("create_tmp_simulation_config_file", "synapses"), [
+    pytest.param(_ringtest(), 6, id="no override"),
+    pytest.param(
+        _ringtest({"name": "A0->A", "source": "RingA_Cell0", "target": "RingA",
+                   "synapse_configure": "%s.Fac = 1001.1"}),
+        6, id="override of part of RingA"),
+    pytest.param(
+        _ringtest({"name": "A0->A", "source": "RingA_Cell0", "target": "RingA", "weight": 0}),
+        6, id="weight 0 from part of RingA"),
+    pytest.param(
+        _ringtest({"name": "A->A", "source": "RingA", "target": "RingA", "weight": 0}),
+        3, id="weight 0 on the whole RingA"),
+], indirect=["create_tmp_simulation_config_file"])
+def test_dry_run_counts_every_edge_created(create_tmp_simulation_config_file, synapses):
+    nd = Neurodamus(create_tmp_simulation_config_file, dry_run=True)
+    assert sum(nd._dry_run_stats.synapse_counts.values()) == synapses
+
+
+@pytest.mark.parametrize(("create_tmp_simulation_config_file", "attribute", "value"), [
+    pytest.param(
+        _ringtest({"name": "minis", "source": "RingA", "target": "RingA", "spont_minis": 200},
+                  {"name": "fac", "source": "RingA", "target": "RingA",
+                   "synapse_configure": "%s.Fac = 1001.1"}),
+        "minis_spont_rate", 200, id="spont_minis kept"),
+    pytest.param(
+        _ringtest({"name": "minis", "source": "RingA", "target": "RingA", "spont_minis": 200},
+                  {"name": "minis2", "source": "Mosaic", "target": "Mosaic", "spont_minis": 100}),
+        "minis_spont_rate", 100, id="spont_minis overridden"),
+    pytest.param(
+        _ringtest({"name": "slow", "source": "RingA", "target": "RingA",
+                   "synapse_delay_override": 1004.1},
+                  {"name": "fac", "source": "RingA", "target": "RingA",
+                   "synapse_configure": "%s.Fac = 1001.1"}),
+        "syndelay_override", 1004.1, id="synapse_delay_override kept"),
+    pytest.param(
+        _ringtest({"name": "slow", "source": "RingA", "target": "RingA",
+                   "synapse_delay_override": 1004.1},
+                  {"name": "slower", "source": "Mosaic", "target": "Mosaic",
+                   "synapse_delay_override": 1005.1}),
+        "syndelay_override", 1005.1, id="synapse_delay_override overridden"),
+    pytest.param(
+        _ringtest({"name": "half", "source": "RingA", "target": "RingA", "weight": 0.5},
+                  {"name": "quarter", "source": "Mosaic", "target": "Mosaic", "weight": 0.25}),
+        "weight_factor", 0.25, id="weight overridden"),
+], indirect=["create_tmp_simulation_config_file"])
+def test_an_override_changes_only_the_fields_it_sets(
+    create_tmp_simulation_config_file, attribute, value
+):
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    conns = _ring_a_connections(nd)
+    assert len(conns) == 3
+    for conn in conns:
+        assert getattr(conn, attribute) == pytest.approx(value)
+    if attribute == "syndelay_override":
+        for edge in RING_A:
+            src_gid, nclist, edges, selection = _netcons(nd, *edge)
+            utils.check_netcons(src_gid, nclist, edges, selection, delay=value)
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    _ringtest({"name": "half", "source": "RingA", "target": "RingA", "weight": 0.5},
+              {"name": "unset_fac", "source": "RingA", "target": "RingA",
+               "synapse_configure": "%s.Fac = 1001.1"}),
+], indirect=True)
+def test_an_override_without_weight_keeps_the_earlier_weight(
+    unset_weights, create_tmp_simulation_config_file
+):
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    _check_edges(nd, dict.fromkeys(RING_A, 0.5))
+    for edge in RING_A:
+        _, nclist, edges, selection = _netcons(nd, *edge)
+        for nc in nclist:
+            utils.check_synapse(nc.syn(), edges, selection, facilitation_time=1001.1)
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    _ringtest({"name": "off", "source": "Mosaic", "target": "Mosaic", "weight": 0},
+              {"name": "unset_fac", "source": "RingA", "target": "RingA",
+               "synapse_configure": "%s.Fac = 1001.1"}),
+], indirect=True)
+def test_an_override_without_weight_does_not_reconnect(
+    unset_weights, create_tmp_simulation_config_file
+):
+    """RingA keeps weight 0. Only "off" matches the other pathways, so they are not created"""
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    _check_edges(nd, dict.fromkeys(RING_A, 0), missing=RINGTEST_EDGES[3:])
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    _ringtest({"name": "unset_fac", "source": "RingA_Cell0", "target": "RingA",
+               "synapse_configure": "%s.Fac = 1001.1"}),
+], indirect=True)
+def test_a_single_override_without_weight_creates_every_edge(
+    unset_weights, create_tmp_simulation_config_file
+):
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    _check_edges(nd)
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    _ringtest({"name": "half", "source": "RingA", "target": "RingA", "weight": 0.5},
+              {"name": "unset_late", "source": "RingA", "target": "RingA", "delay": 5,
+               "synapse_configure": "%s.Fac = 1001.1"}),
+], indirect=True)
+def test_a_delayed_override_without_weight_is_ignored(
+    unset_weights, create_tmp_simulation_config_file, monkeypatch
+):
+    captured = []
+    monkeypatch.setattr(logging.Logger, "handle", lambda _self, record: captured.append(record))
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    messages = [record.getMessage() for record in captured]
+    assert "Connection unset_late has a delay but no weight: ignored" in messages
+    nd.solve(6.0)
+    _check_edges(nd, dict.fromkeys(RING_A, 0.5), after_run=True)
