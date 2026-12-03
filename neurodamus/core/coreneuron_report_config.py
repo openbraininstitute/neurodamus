@@ -222,21 +222,19 @@ class CoreReportConfig:
             for name, entry in self.reports.items()
             if entry.report_type == "compartment_set"
         }
-        all_ranks = MPI.py_gather(local, 0) if MPI.size > 1 else [local]
+        all_ranks = MPI.py_gather(local, 0)
         if MPI.rank != 0:
             return
-        for name, entry in list(self.reports.items()):
-            if entry.report_type != "compartment_set":
-                continue
+        for name in local:
             # ranks hold disjoint cells, so each gid's points stay contiguous
             gids, section_ids, compartment_ids = [], [], []
             for rank_points in all_ranks:
-                if points := rank_points.get(name):
-                    gids += points[0]
-                    section_ids += points[1]
-                    compartment_ids += points[2]
+                if name in rank_points:
+                    gids += rank_points[name][0]
+                    section_ids += rank_points[name][1]
+                    compartment_ids += rank_points[name][2]
             if gids:
-                entry.set_points(gids, section_ids, compartment_ids)
+                self.reports[name].set_points(gids, section_ids, compartment_ids)
             else:
                 del self.reports[name]
 
