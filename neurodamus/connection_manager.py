@@ -370,17 +370,17 @@ class ConnectionManagerBase:
             yield from pop.get_connections(post_gids, pre_gids)
 
     def create_connections(self, src_target=None, dst_target=None, get_conn_stats=False):
-        """Creates connections according to loaded parameters in 'Connection'
-        blocks of the config in the currently active ConnectionSet.
+        """Creates the connections of the currently active ConnectionSet.
 
-        If no Connection block relates to the current population, then load all
-        edges. If a single blocks exists with Weight=0, skip creation entirely.
+        Every edge is created: 'Connection' blocks only adjust the edges they match, as
+        SONATA prescribes for connection_overrides. The blocks with a modoverride create
+        their pathways first, to read its parameters, then the remaining edges are created.
+        The exception is a single block setting weight=0 from t=0 on every edge
+        of the population: then no edge is created.
 
         NOTE: All connections respecting the src_target are retrieved
         and created, even if they use src cells which are NOT instantiated.
         This is to support replay and other stimulus which dont need the src cell.
-        If only a subset of connections is wanted, they can be filtered by specifying
-        the "source" attribute of the respective connection blocks.
 
         Args:
             src_target: Target name to restrict creating connections coming from it
@@ -400,29 +400,41 @@ class ConnectionManagerBase:
             for conn in SimConfig.connections
             if self._target_manager.pathways_overlap(conn, this_pathway)
         ]
-        if not matching_conns:
-            logging.info("No matching Connection blocks. Loading all synapses...")
-            self.connect_all(get_conn_stats=get_conn_stats)
-            return
-
-        # if we have a single connect block with weight=0, skip synapse creation entirely
-        if len(matching_conns) == 1 and np.isclose(matching_conns[0].weight, 0.0):
+        # A single block setting weight=0 on every edge: skip synapse creation entirely
+        if len(matching_conns) == 1 and self._zero_weight_on_all_edges(matching_conns[0]):
             logging.warning("SKIPPING Connection create since they have invariably weight=0")
             return
 
-        logging.info("Creating group connections (%d groups match)", len(matching_conns))
-        for conn_conf in matching_conns:
-            if conn_conf.delay is not None and conn_conf.delay > 0:
-                # Delayed connections are for configuration only, not creation
-                continue
+        # The dry run counts every edge, whichever blocks match it
+        if not matching_conns or get_conn_stats:
+            logging.info("Loading all synapses (%d Connection blocks match)", len(matching_conns))
+            self.connect_all(get_conn_stats=get_conn_stats)
+            return
 
-            conn_src = conn_conf.source
-            conn_dst = conn_conf.destination
-            synapse_id = None
-            modoverride = conn_conf.modoverride
-            self.connect_group(
-                conn_src, conn_dst, synapse_id, modoverride, get_conn_stats=get_conn_stats
-            )
+        # Only a modoverride needs its pathway created on its own, to read its parameters.
+        # The other fields are applied by configure_group, after creation.
+        for conn_conf in matching_conns:
+            if conn_conf.modoverride and not conn_conf.delay:
+                self.connect_group(
+                    conn_conf.source, conn_conf.destination, mod_override=conn_conf.modoverride
+                )
+        self.connect_all()
+
+    def _zero_weight_on_all_edges(self, conn_conf):
+        """Whether a Connection block sets weight=0 from t=0 on every edge of the population.
+
+        That is, its source holds the whole source population and its destination every
+        local target cell, on all ranks.
+        """
+        if conn_conf.delay or conn_conf.weight is None or not np.isclose(conn_conf.weight, 0.0):
+            return False
+        pop = self.current_population
+        dst_target = self._target_manager.get_target(conn_conf.destination, pop.dst_pop_name)
+        covered = self._target_manager.has_whole_population(
+            conn_conf.source, pop.src_pop_name
+        ) and np.all(dst_target.contains(self._raw_gids, raw_gids=True))
+        # All ranks must agree, since creating connections is collective
+        return MPI.allreduce(int(not covered), MPI.SUM) == 0
 
     def configure_connections(self, conn_conf):
         """Configure-only circuit connections according to a config Connection block
@@ -433,6 +445,8 @@ class ConnectionManagerBase:
         log_msg = f" * Pathway {conn_conf.source:s} -> {conn_conf.destination:s}"
 
         if conn_conf.delay is not None and conn_conf.delay > 0:
+            if conn_conf.weight is None:
+                return  # Nothing to apply: check_connections_configure warns about it
             log_msg += f":\t[DELAYED] t={conn_conf.delay:g}, weight={conn_conf.weight:g}"
             configured_conns = self.setup_delayed_connection(conn_conf)
         else:
@@ -476,8 +490,10 @@ class ConnectionManagerBase:
         ):
             if self._load_offsets:
                 conn_options["synapses_offset"] = extra_params["synapse_index"][0]
-            # Create all synapses. No need to lock since the whole file is consumed
             cur_conn = pop.get_or_create_connection(sgid, tgid, **conn_options)
+            if cur_conn.locked:  # Already created by connect_group, from this file
+                continue
+            # No need to lock: the whole file is consumed
             self._add_synapses(cur_conn, syns_params, None, offset)
 
     def connect_group(
@@ -862,9 +878,13 @@ class ConnectionManagerBase:
 
         configured_conns = 0
         for conn in self.get_target_connections(src_target, dst_target, gidvec):
-            conn.weight_factor = conn_config.weight
-            conn.minis_spont_rate = conn_config.spont_minis
-            conn.syndelay_override = conn_config.synapse_delay_override
+            # A block changes only the fields it sets
+            if conn_config.weight is not None:
+                conn.weight_factor = conn_config.weight
+            if conn_config.spont_minis is not None:
+                conn.minis_spont_rate = conn_config.spont_minis
+            if conn_config.synapse_delay_override is not None:
+                conn.syndelay_override = conn_config.synapse_delay_override
             if conn_config.neuromodulation_strength is not None:
                 conn.neuromod_strength = conn_config.neuromodulation_strength
             if conn_config.neuromodulation_dtc is not None:
