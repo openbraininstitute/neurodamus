@@ -161,51 +161,59 @@ def test_compartment_set_report_coreneuron(create_tmp_simulation_config_file, mp
             assert list(zip(*ids, strict=True)) == points
 
 
-@pytest.mark.parametrize(
-    "create_tmp_simulation_config_file",
-    [
-        {
-            "simconfig_fixture": "ringtest_baseconfig",
-            "extra_config": {
-                "node_set": "RingA:oneCell",
-                "compartment_sets_file": str(RINGTEST_DIR / "compartment_sets.json"),
-                "inputs": {
-                    "Stimulus": {
-                        "module": "pulse",
-                        "input_type": "current_clamp",
-                        "represents_physical_electrode": True,
-                        "amp_start": 3,
-                        "width": 10,
-                        "frequency": 50,
-                        "delay": 0,
-                        "duration": 50,
-                        "compartment_set": "csA",
-                    },
-                },
-                "reports": {
-                    "csA_v": {
-                        "type": "compartment_set",
-                        "compartment_set": "csA",
-                        "variable_name": "v",
-                        "dt": 1,
-                        "start_time": 0.0,
-                        "end_time": 10.0,
-                    },
+def _one_cell_config(simulator):
+    report = {"type": "compartment_set", "variable_name": "v", "dt": 1,
+              "start_time": 0.0, "end_time": 10.0}
+    return {
+        "simconfig_fixture": "ringtest_baseconfig",
+        "extra_config": {
+            "target_simulator": simulator,
+            "run": {"random_seed": 1122, "dt": 0.1, "tstop": 10},
+            "node_set": "RingA:oneCell",
+            "compartment_sets_file": str(RINGTEST_DIR / "compartment_sets.json"),
+            "inputs": {
+                "Stimulus": {
+                    "module": "pulse",
+                    "input_type": "current_clamp",
+                    "represents_physical_electrode": True,
+                    "amp_start": 3,
+                    "width": 10,
+                    "frequency": 50,
+                    "delay": 0,
+                    "duration": 50,
+                    "compartment_set": "csA",
                 },
             },
-        }
-    ],
+            "reports": {
+                "csA_v": {**report, "compartment_set": "csA"},
+                "csB_v": {**report, "compartment_set": "csB"},  # RingB is not simulated
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file",
+    [_one_cell_config("CORENEURON")],
     indirect=True,
 )
 @pytest.mark.mpi(ranks=2)
 def test_compartment_set_on_a_rank_without_cells_of_its_population(
     create_tmp_simulation_config_file, mpi_ranks
 ):
-    """A rank holding no cell of the set's population gets no point.
+    """A rank holding no cell of the set's population gets no point, for inputs and reports.
+
+    CoreNEURON only: point lists and inputs are built the same way for NEURON, which
+    test_compartment_set_report_neuron runs with a rank holding no point of csA.
 
     Only RingA node 1 is simulated, on rank 0. An empty selection does not filter
     CompartmentSet.filtered_iter, so rank 1 would ask for the cells of the whole set.
+    csB has no point on any rank: CoreNEURON's report.conf leaves it out.
     """
+    from neurodamus.core.configuration import SimConfig
+    from neurodamus.core.coreneuron_configuration import CoreConfig
+    from neurodamus.core.coreneuron_report_config import CoreReportConfig
+
     assert MPI.size == mpi_ranks == 2
     nd = Neurodamus(create_tmp_simulation_config_file)
     target_manager = nd.target_manager
@@ -213,4 +221,8 @@ def test_compartment_set_on_a_rank_without_cells_of_its_population(
         target_manager._cell_manager, target_manager.get_compartment_set("csA")
     )
     assert [p.gid for p in points] == ([1] if MPI.rank == 0 else [])
+    if SimConfig.use_coreneuron and MPI.rank == 0:
+        reports = CoreReportConfig.load(CoreConfig.report_config_file_save).reports
+        assert list(reports) == ["csA_v.h5"]
+        assert reports["csA_v.h5"].gids == [1, 1, 1]
     nd.run()
