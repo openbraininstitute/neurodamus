@@ -6,17 +6,22 @@ https://sonata-extension.readthedocs.io/en/latest/sonata_simulation.html#connect
 
 import json
 import logging
+import shutil
 from pathlib import Path
 
+import h5py
 import numpy as np
 import pytest
 from scipy.signal import find_peaks
 
 from tests import utils
+from tests.conftest import RINGTEST_DIR
 
 from neurodamus.core.configuration import ConfigurationError
 from neurodamus.io.sonata_config import SonataConfig
+from neurodamus.io.synapse_reader import SonataReader
 from neurodamus import Neurodamus
+from neurodamus.node import Node
 from neurodamus.core import NeuronWrapper as Nd
 from neurodamus.connection import NetConType
 
@@ -819,3 +824,152 @@ def test_a_delayed_override_without_weight_is_ignored(
     assert "Connection unset_late has a delay but no weight: ignored" in messages
     nd.solve(6.0)
     _check_edges(nd, dict.fromkeys(RING_A, 0.5), after_run=True)
+
+
+# The synapses of a cell are read once, whichever block creates them first: they must carry
+# the parameters of every modoverride they may get.
+
+GLU_ATTRIBUTES = {  # Attribute: base value. GluSynapseHelper_NeededAttributes + conductance ratio
+    "volume_CR": 0.1, "rho0_GB": 0.0, "Use_d_TM": 0.3, "Use_p_TM": 0.6,
+    "gmax_d_AMPA": 1.0, "gmax_p_AMPA": 2.0, "theta_d": 1.0, "theta_p": 2.0,
+    "conductance_scale_factor": 0.7, "spine_volume": 0.2,
+}
+GLU_SYNAPSE_ATTRIBUTES = {  # GluSynapse variable: edge attribute
+    "Use_d": "Use_d_TM", "Use_p": "Use_p_TM", "theta_d_GB": "theta_d", "theta_p_GB": "theta_p",
+    "rho0_GB": "rho0_GB", "volume_CR": "volume_CR", "gmax_d_AMPA": "gmax_d_AMPA",
+    "gmax_p_AMPA": "gmax_p_AMPA",
+}
+GLU_A_TO_A = {"name": "glu", "source": "RingA", "target": "RingA", "modoverride": "GluSynapse"}
+
+
+@pytest.fixture
+def glu_ringtest_dir(tmp_path):
+    """A copy of the ringtest, with the edge attributes GluSynapse needs on RingA -> RingA"""
+    ring_dir = shutil.copytree(RINGTEST_DIR, tmp_path / "ringtest")
+    with h5py.File(ring_dir / "local_edges_A.h5", "r+") as edges_file:
+        group = edges_file["edges/RingA__RingA__chemical/0"]
+        n_edges = len(group["u_syn"])
+        for name, value in GLU_ATTRIBUTES.items():
+            group[name] = value + 0.01 * np.arange(n_edges)  # A distinct value per edge
+    return ring_dir
+
+
+@pytest.fixture
+def glu_ringtest_baseconfig(ringtest_baseconfig, glu_ringtest_dir):
+    return dict(ringtest_baseconfig, network=str(glu_ringtest_dir / "circuit_config.json"),
+                node_sets_file=str(glu_ringtest_dir / "nodesets.json"))
+
+
+def _glu_ringtest(*overrides):
+    return _ringtest(*overrides, simconfig_fixture="glu_ringtest_baseconfig")
+
+
+def _check_glu_synapses(nd, edge):
+    """GluSynapse ignores the netcon weight: check its parameters, from the edge file"""
+    _, nclist, edges, selection = _netcons(nd, *edge)
+    assert len(nclist) == selection.flat_size > 0
+    for nc in nclist:
+        syn = nc.syn()
+        assert syn.hname().startswith("GluSynapse["), edge
+        for variable, attribute in GLU_SYNAPSE_ATTRIBUTES.items():
+            expected = edges.get_attribute(attribute, selection)[int(syn.synapseID)]
+            assert getattr(syn, variable) == pytest.approx(expected), (edge, variable)
+
+
+def _reads_glu_parameters(conn):
+    return "Use_d_TM" in conn.synapse_params.dtype.names
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    pytest.param(_glu_ringtest(GLU_A_TO_A), id="alone"),
+    pytest.param(_glu_ringtest(
+        {"name": "all", "source": "Mosaic", "target": "Mosaic", "weight": 0.8}, GLU_A_TO_A,
+    ), id="an earlier block creates the connections"),
+    pytest.param(_glu_ringtest(
+        {"name": "A0->A", "source": "RingA_Cell0", "target": "RingA",
+         "synapse_configure": "%s.Fac = 1001.1"}, GLU_A_TO_A,
+    ), id="an earlier block reads the target cells"),
+    pytest.param(_glu_ringtest(
+        {"name": "A0->A", "source": "RingA_Cell0", "target": "RingA", "modoverride": "GABAAB"},
+        GLU_A_TO_A,
+    ), id="an earlier modoverride creates a connection"),
+], indirect=True)
+def test_a_modoverride_applies_to_the_connections_it_matches(create_tmp_simulation_config_file):
+    """Before, GluSynapse could be built without its parameters, and crash"""
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    for edge in RING_A:
+        _check_glu_synapses(nd, edge)
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    _glu_ringtest(
+        GLU_A_TO_A,
+        {"name": "A0->A", "source": "RingA_Cell0", "target": "RingA", "modoverride": "GABAAB"},
+    ),
+], indirect=True)
+def test_a_later_modoverride_replaces_an_earlier_one(create_tmp_simulation_config_file):
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    _, nclist, edges, selection = _netcons(nd, *A0_TO_A1)
+    utils.check_synapses(nclist, edges, selection, hname="ProbGABAAB_EMS")
+    for edge in RING_A[1:]:
+        _check_glu_synapses(nd, edge)
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    pytest.param(_glu_ringtest({**GLU_A_TO_A, "target": "RingA_Cell0"}), id="alone"),
+    pytest.param(_glu_ringtest(
+        {**GLU_A_TO_A, "target": "RingA_Cell0"},
+        {"name": "fac", "source": "RingA", "target": "RingA",
+         "synapse_configure": "%s.Fac = 1001.1"},
+    ), id="with a later block"),
+], indirect=True)
+def test_connections_outside_a_modoverride_skip_its_parameters(
+    create_tmp_simulation_config_file,
+):
+    """Only the synapses onto RingA cell 0, from 2, carry GluSynapse's parameters"""
+    nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
+    _check_glu_synapses(nd, RING_A[2])
+    cell_0 = nd.circuits.get_node_manager("RingA").local_nodes.offset
+    conns = _ring_a_connections(nd)
+    assert len(conns) == 3
+    for conn in conns:
+        assert _reads_glu_parameters(conn) == (conn.tgid == cell_0), conn
+
+
+def test_the_reader_reads_the_parameters_of_every_modoverride(glu_ringtest_dir):
+    # A helper needing another attribute, found in the working directory (tmp_path)
+    Path("SpineHelper.hoc").write_text(
+        'strdef SpineHelper_NeededAttributes\n'
+        'SpineHelper_NeededAttributes = "spine_volume"\n'
+        'strdef SpineHelper_UHillScaleVariables\n'
+        'SpineHelper_UHillScaleVariables = "Use_d_TM"\n'
+    )
+    _ = Nd.h  # Initializes NEURON
+    reader = SonataReader(str(glu_ringtest_dir / "local_edges_A.h5"), "RingA__RingA__chemical")
+    reader.configure_override("GluSynapse")
+    reader.configure_override("Spine")
+    reader.configure_override(None)
+    assert reader._extra_scale_vars == ["Use_d_TM", "Use_p_TM"]  # Each once
+    assert {"Use_d_TM", "spine_volume"} <= set(reader.get_synapse_parameters(1).dtype.names)
+
+    reader.clear_overrides()
+    assert not {"Use_d_TM", "spine_volume"} & set(reader.get_synapse_parameters(2).dtype.names)
+    assert reader._extra_scale_vars == []
+    # The synapses read before keep the parameters
+    assert "Use_d_TM" in reader.get_synapse_parameters(1).dtype.names
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [
+    pytest.param(_glu_ringtest(GLU_A_TO_A), id="modoverride"),
+], indirect=True)
+def test_the_reader_reads_no_modoverride_parameters_after_creating_the_connections(
+    create_tmp_simulation_config_file,
+):
+    """Later reads, e.g. in the next cycle of a multi-cycle build, need none of them"""
+    node = Node(create_tmp_simulation_config_file)
+    node.load_targets()
+    node.create_cells()
+    node.create_synapses()
+    reader = node.circuits.get_edge_manager("RingA", "RingA")._synapse_reader
+    assert reader._extra_fields == set()
+    assert reader._extra_scale_vars == []

@@ -413,12 +413,23 @@ class ConnectionManagerBase:
 
         # Only a modoverride needs its pathway created on its own, to read its parameters.
         # The other fields are applied by configure_group, after creation.
-        for conn_conf in matching_conns:
-            if conn_conf.modoverride and not conn_conf.delay:
-                self.connect_group(
-                    conn_conf.source, conn_conf.destination, mod_override=conn_conf.modoverride
-                )
+        self._connect_modoverrides(
+            [conn for conn in matching_conns if conn.modoverride and not conn.delay]
+        )
         self.connect_all()
+
+    def _connect_modoverrides(self, conn_confs):
+        """Create the pathways of the Connection blocks with a modoverride.
+
+        The synapses of a cell are read once, by the first block creating any of them, but
+        a later block may give them another modoverride. So the parameters of every
+        modoverride are read, and cleared for the edges no such block matches.
+        """
+        for conn in conn_confs:
+            self._synapse_reader.configure_override(conn.modoverride)
+        for conn in conn_confs:
+            self.connect_group(conn.source, conn.destination, mod_override=conn.modoverride)
+        self._synapse_reader.clear_overrides()
 
     def _zero_weight_on_all_edges(self, conn_conf):
         """Whether a Connection block sets weight=0 from t=0 on every edge of the population.
