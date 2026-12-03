@@ -671,36 +671,52 @@ def test_modification_augassign_multiple_types(
                 assert np.isclose(mechanism, val)
 
 
-@pytest.mark.parametrize(("compartment_set", "modified_gid"), [("csA", 1), ("csB", 1000)])
+@pytest.mark.parametrize(
+    ("node_set", "compartment_sets", "modified_gids"),
+    [
+        ("Mosaic", [("RingA", [1])], {1}),  # RingA: offset 0
+        ("Mosaic", [("RingB", [0])], {1000}),  # RingB: offset 1000
+        ("Mosaic", [("RingA", [0]), ("RingB", [0])], {0, 1000}),  # same raw id, two cells
+        ("RingA", [("RingB", [0])], set()),  # RingB not simulated: not RingA's gid 0
+        ("RingB", [("RingB", [0])], {1000}),  # offset kept when RingA is not simulated
+        ("Mosaic", [("RingA", [1000])], set()),  # past RingA's ids: not RingB's gid 1000
+        ("Mosaic", [("NoSuchPop", [0])], set()),
+        ("Mosaic", [("RingB", [])], set()),
+    ],
+)
 def test_modification_compartment_set_population_offset(
-    ringtest_baseconfig, compartment_set, modified_gid
+    ringtest_baseconfig, tmp_path, node_set, compartment_sets, modified_gids
 ):
-    """Compartment-set node ids are offset by their population's gid offset (RingB: 1000)."""
-    modif_config = ringtest_baseconfig
-    modif_config["compartment_sets_file"] = str(RINGTEST_DIR / "compartment_sets.json")
-    modif_config["conditions"]["modifications"] = [
+    """Compartment-set node ids are raw ids of their population, offset to gids."""
+    sets = {
+        f"cs{i}": {"population": pop, "compartment_set": [[nid, 0, 0.5] for nid in node_ids]}
+        for i, (pop, node_ids) in enumerate(compartment_sets)
+    }
+    (tmp_path / "compartment_sets.json").write_text(json.dumps(sets))
+    config = ringtest_baseconfig
+    config["node_set"] = node_set
+    config["compartment_sets_file"] = str(tmp_path / "compartment_sets.json")
+    config["conditions"]["modifications"] = [
         {
-            "name": "offset_test",
+            "name": f"mod_{name}",
             "type": "compartment_set",
-            "compartment_set": compartment_set,
+            "compartment_set": name,
             "section_configure": "gnabar_hh = 1.5",
         }
+        for name in sets
     ]
-    with NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-        json.dump(modif_config, f, indent=2)
-        sim_file_path = f.name
+    (tmp_path / "simulation_config.json").write_text(json.dumps(config))
 
-    n = Node(sim_file_path)
+    n = Node(str(tmp_path / "simulation_config.json"))
     n.load_targets()
     n.create_cells()
     gids = [int(gid) for gid in n.circuits.global_manager.get_final_gids()]
     before = {gid: Nd._pc.gid2cell(gid).soma[0].gnabar_hh for gid in gids}
     n.enable_modifications()
 
-    assert modified_gid in gids
-    for gid in gids:
-        expected = 1.5 if gid == modified_gid else before[gid]
-        assert np.isclose(Nd._pc.gid2cell(gid).soma[0].gnabar_hh, expected), gid
+    after = {gid: Nd._pc.gid2cell(gid).soma[0].gnabar_hh for gid in gids}
+    assert {gid for gid in gids if after[gid] != before[gid]} == modified_gids
+    assert all(np.isclose(after[gid], 1.5) for gid in modified_gids)
 
 
 @pytest.mark.parametrize(
