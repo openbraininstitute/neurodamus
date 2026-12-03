@@ -509,8 +509,8 @@ class CompartmentSetModification(BaseASTModification):
 
         for cl in target.filtered_iter(target.node_ids()):
             gid = population.offset + cl.node_id  # node ids are raw, local gids offset
-            if gid not in local_gids:
-                continue
+            if cl.node_id > population.max_gid or gid not in local_gids:
+                continue  # not local, or past the population's ids (into the next one's)
             cell = cell_manager.get_cell(gid)
             sec = cell.get_sec(cl.section_id)
             seg = sec(cl.offset)
