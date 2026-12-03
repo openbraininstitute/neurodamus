@@ -373,9 +373,9 @@ class ConnectionManagerBase:
         """Creates the connections of the currently active ConnectionSet.
 
         Every edge is created: 'Connection' blocks only adjust the edges they match, as
-        SONATA prescribes for connection_overrides. The blocks matching the population
-        create their pathways first, with their modoverride, then the remaining edges are
-        created. The exception is a single block setting weight=0 from t=0 on every edge
+        SONATA prescribes for connection_overrides. The blocks with a modoverride create
+        their pathways first, to read its parameters, then the remaining edges are created.
+        The exception is a single block setting weight=0 from t=0 on every edge
         of the population: then no edge is created.
 
         NOTE: All connections respecting the src_target are retrieved
@@ -411,19 +411,13 @@ class ConnectionManagerBase:
             self.connect_all(get_conn_stats=get_conn_stats)
             return
 
-        logging.info("Creating group connections (%d groups match)", len(matching_conns))
+        # Only a modoverride needs its pathway created on its own, to read its parameters.
+        # The other fields are applied by configure_group, after creation.
         for conn_conf in matching_conns:
-            if conn_conf.delay is not None and conn_conf.delay > 0:
-                # Delayed connections are for configuration only, not creation
-                continue
-
-            conn_src = conn_conf.source
-            conn_dst = conn_conf.destination
-            synapse_id = None
-            modoverride = conn_conf.modoverride
-            self.connect_group(conn_src, conn_dst, synapse_id, modoverride)
-
-        logging.info("Creating the connections no group matched")
+            if conn_conf.modoverride and not conn_conf.delay:
+                self.connect_group(
+                    conn_conf.source, conn_conf.destination, mod_override=conn_conf.modoverride
+                )
         self.connect_all()
 
     def _zero_weight_on_all_edges(self, conn_conf):
