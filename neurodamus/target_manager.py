@@ -534,23 +534,23 @@ class NodesetTarget:
 
     def get_local_gids(self, raw_gids=False):
         """Return the list of target gids in this rank (with offset)"""
-        assert self.local_nodes, "Local nodes not set"
-
-        def pop_gid_intersect(nodeset: SelectionNodeSet, raw_gids):
-            for local_ns in self.local_nodes:
-                if local_ns.population_name == nodeset.population_name:
-                    return nodeset.intersection(local_ns, raw_gids)
-            return libsonata.Selection([])
-
         if raw_gids:
             assert len(self.nodesets) == 1, "Multiple populations when asking for raw gids"
-            return pop_gid_intersect(self.nodesets[0], raw_gids=True).flatten()
+            return self._local_selection(self.nodesets[0], raw_gids=True).flatten()
 
         return reduce(
             or_,
-            (pop_gid_intersect(ns, raw_gids=False) for ns in self.nodesets),
+            (self._local_selection(ns, raw_gids=False) for ns in self.nodesets),
             libsonata.Selection([]),
         ).flatten()
+
+    def _local_selection(self, nodeset: SelectionNodeSet, raw_gids) -> libsonata.Selection:
+        """Return the cells of `nodeset` on this rank"""
+        assert self.local_nodes, "Local nodes not set"
+        for local_ns in self.local_nodes:
+            if local_ns.population_name == nodeset.population_name:
+                return nodeset.intersection(local_ns, raw_gids)
+        return libsonata.Selection([])
 
     def get_point_list_from_compartment_set(
         self, cell_manager, compartment_set
@@ -568,14 +568,11 @@ class NodesetTarget:
         if population_name not in self.population_names:
             return point_list
         sel_node_set = self.populations[population_name]
-        assert self.local_nodes, "Local nodes not set"
-        local_nodes = next(
-            (ns for ns in self.local_nodes if ns.population_name == population_name), None
-        )
-        if local_nodes is None:
+        local_selection = self._local_selection(sel_node_set, raw_gids=True)
+        # filtered_iter does not filter with an empty selection: it yields the whole set
+        if not local_selection.flat_size:
             return point_list
 
-        local_selection = sel_node_set.intersection(local_nodes, raw_gids=True)
         for cl in compartment_set.filtered_iter(local_selection):
             raw_gid, section_id, offset = cl.node_id, cl.section_id, cl.offset
             gid = sel_node_set._offset + raw_gid

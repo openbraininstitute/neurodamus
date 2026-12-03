@@ -159,3 +159,58 @@ def test_compartment_set_report_coreneuron(create_tmp_simulation_config_file, mp
             entry = report_conf.reports[f"{name}.h5"]  # named after the output file
             ids = (entry.gids, entry.points_section_ids, entry.points_compartment_ids)
             assert list(zip(*ids, strict=True)) == points
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file",
+    [
+        {
+            "simconfig_fixture": "ringtest_baseconfig",
+            "extra_config": {
+                "node_set": "RingA:oneCell",
+                "compartment_sets_file": str(RINGTEST_DIR / "compartment_sets.json"),
+                "inputs": {
+                    "Stimulus": {
+                        "module": "pulse",
+                        "input_type": "current_clamp",
+                        "represents_physical_electrode": True,
+                        "amp_start": 3,
+                        "width": 10,
+                        "frequency": 50,
+                        "delay": 0,
+                        "duration": 50,
+                        "compartment_set": "csA",
+                    },
+                },
+                "reports": {
+                    "csA_v": {
+                        "type": "compartment_set",
+                        "compartment_set": "csA",
+                        "variable_name": "v",
+                        "dt": 1,
+                        "start_time": 0.0,
+                        "end_time": 10.0,
+                    },
+                },
+            },
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.mpi(ranks=2)
+def test_compartment_set_on_a_rank_without_cells_of_its_population(
+    create_tmp_simulation_config_file, mpi_ranks
+):
+    """A rank holding no cell of the set's population gets no point.
+
+    Only RingA node 1 is simulated, on rank 0. An empty selection does not filter
+    CompartmentSet.filtered_iter, so rank 1 would ask for the cells of the whole set.
+    """
+    assert MPI.size == mpi_ranks == 2
+    nd = Neurodamus(create_tmp_simulation_config_file)
+    target_manager = nd.target_manager
+    points = target_manager.get_target("Mosaic").get_point_list_from_compartment_set(
+        target_manager._cell_manager, target_manager.get_compartment_set("csA")
+    )
+    assert [p.gid for p in points] == ([1] if MPI.rank == 0 else [])
+    nd.run()
