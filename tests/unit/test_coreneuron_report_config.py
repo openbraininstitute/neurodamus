@@ -279,3 +279,23 @@ def test_gather_compartment_set_points_drops_empty_reports():
     assert entry.gids == [5, 5]
     assert entry.points_section_ids == [0, 2]
     assert entry.points_compartment_ids == [3, 7]
+
+
+def test_update_file_missing_ok(tmp_path):
+    file_path = tmp_path / "report.conf"
+    conf = CoreReportConfig()
+    entry = CoreReportConfigEntry(
+        "r1", "t1", "type1", "var1", "unit", "fmt",
+        "sec1", "comp1", 0.1, 0.0, 1.0, buffer_size=8, scaling="scale"
+    )
+    entry.set_gids([1, 2, 3])
+    conf.add_entry(entry)
+    conf.set_pop_offsets({"pop1": 10})
+    conf.dump(file_path)
+
+    substitutions = {"r1": {"end_time": 5.0}, "unsaved": {"end_time": 5.0}}
+    CoreReportConfig.update_file(file_path, substitutions, missing_ok={"unsaved"})
+
+    assert CoreReportConfig.load(file_path).reports["r1"].end_time == 5.0
+    with pytest.raises(KeyError):
+        CoreReportConfig.update_file(file_path, substitutions)

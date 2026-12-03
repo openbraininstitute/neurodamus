@@ -952,6 +952,7 @@ class Node:
         # necessary for restore: we need to update the various reports tend
         # we can do it in one go later
         substitutions = defaultdict(dict)
+        restore_missing_ok = set()  # compartment-set reports with no points are not saved
         compartment_set_points = defaultdict(int)  # local point lists per report
         cumulative_error = CumulativeError()
         for rep_name, rep_conf in reports_conf.items():
@@ -984,6 +985,8 @@ class Node:
             if SimConfig.restore_coreneuron:
                 # keyed as the saved report.conf names the report
                 substitutions[coreneuron_report_name(rep_params.name)]["end_time"] = rep_params.end
+                if rep_params.type == libsonata.SimulationConfig.Report.Type.compartment_set:
+                    restore_missing_ok.add(coreneuron_report_name(rep_params.name))
                 continue  # we dont even need to initialize reports
 
             # With coreneuron direct mode, enable fast membrane current calculation
@@ -1031,7 +1034,9 @@ class Node:
             self._report_list.append(report)
 
         if SimConfig.restore_coreneuron:
-            CoreReportConfig.update_file(CoreConfig.report_config_file_save, substitutions)
+            CoreReportConfig.update_file(
+                CoreConfig.report_config_file_save, substitutions, missing_ok=restore_missing_ok
+            )
 
         cumulative_error.raise_if_any()
 

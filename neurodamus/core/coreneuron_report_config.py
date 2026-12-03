@@ -309,7 +309,9 @@ class CoreReportConfig:
 
     @staticmethod
     @run_only_rank0
-    def update_file(file_path: str, substitutions: dict[str, dict[str, int]]):
+    def update_file(
+        file_path: str, substitutions: dict[str, dict[str, int]], missing_ok: Iterable[str] = ()
+    ):
         """Update a report configuration file by applying attribute substitutions to
         one or more reports.
 
@@ -317,6 +319,8 @@ class CoreReportConfig:
             file_path (str): Path to the configuration file to load and update.
             substitutions (dict[str, dict[str, int]]): A mapping from report names
                 to dictionaries of attribute-value pairs to be updated.
+            missing_ok: Reports that may be absent from the file, such as compartment-set
+                reports with no points, which are left out of it.
 
         Example:
             >>> substitutions = {"r1": {"buffer_size": 11}}
@@ -325,6 +329,8 @@ class CoreReportConfig:
         """
         conf = CoreReportConfig.load(file_path)
         for report_name, targets in substitutions.items():
+            if report_name in missing_ok and report_name not in conf.reports:
+                continue
             report = conf.reports[report_name]
             for attr, new_val in targets.items():
                 if not hasattr(report, attr):
