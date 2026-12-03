@@ -1049,7 +1049,7 @@ class _ConnCtx:
     a previously processed overlapping block via `override`, forming a
     single-step override chain (newer → older). The `full_override` flag
     marks that the overridden block is completely covered (exact pathway
-    match), which is required for valid weight=0 overrides.
+    match), which counts as overriding a weight=0 block.
 
     The `visited` flag is used only for debug traversal when displaying
     override chains.
@@ -1174,20 +1174,15 @@ def _check_global_vars(conn_configure_global_vars: dict[str, list[str]]) -> None
 
 
 def _check_weight0_overrides(zero_weight_conns: list[_ConnCtx]) -> None:
-    """Phase 3c: Warn about or raise errors for weight=0 overrides."""
-    not_overridden_weight_0 = []
-    for conn_ctx in zero_weight_conns:
-        if conn_ctx.full_override is None:
-            not_overridden_weight_0.append(conn_ctx)
-        elif conn_ctx.full_override is False:
-            raise ConfigurationError(
-                f"Partial Weight=0 override is not supported: Conn {conn_ctx.conf.name}"
-            )
+    """Phase 3c: Warn about weight=0 overrides that no later block overrides."""
+    not_overridden_weight_0 = [
+        conn_ctx for conn_ctx in zero_weight_conns if conn_ctx.full_override is None
+    ]
 
     if not_overridden_weight_0:
         logging.warning(
             "The following connections with Weight=0 are not overridden, thus are "
-            "instantiated with weight 0, or not at all if alone on a whole population:"
+            "instantiated with weight 0, or not at all if they cover a whole population:"
         )
         for conn in not_overridden_weight_0:
             logging.warning(" -> %s", conn.conf.name)
@@ -1199,9 +1194,8 @@ def check_connections_configure(config: _SimConfig, target_manager) -> None:
     """Check connection block configuration and raise warnings for:
     1. Global variables should be set in the Conditions block
     2. Connection overriding chains (t=0)
-    3. Connections with Weight=0 not overridden by delayed
-    4. Partial connection overriding -> Error
-    5. Connections with delay > 0 without a weight, or not overriding anything
+    3. Connections with Weight=0 not overridden
+    4. Connections with delay > 0 without a weight, or not overriding anything
     """
     logging.info("Checking Connection Configurations")
 
