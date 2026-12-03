@@ -400,18 +400,15 @@ class ConnectionManagerBase:
             for conn in SimConfig.connections
             if self._target_manager.pathways_overlap(conn, this_pathway)
         ]
-        if not matching_conns:
-            logging.info("No matching Connection blocks. Loading all synapses...")
-            self.connect_all(get_conn_stats=get_conn_stats)
-            return
-
         # A single block setting weight=0 on every edge: skip synapse creation entirely
         if len(matching_conns) == 1 and self._zero_weight_on_all_edges(matching_conns[0]):
             logging.warning("SKIPPING Connection create since they have invariably weight=0")
             return
 
-        if get_conn_stats:  # Every edge is created, whichever blocks match it
-            self.connect_all(get_conn_stats=True)
+        # The dry run counts every edge, whichever blocks match it
+        if not matching_conns or get_conn_stats:
+            logging.info("Loading all synapses (%d Connection blocks match)", len(matching_conns))
+            self.connect_all(get_conn_stats=get_conn_stats)
             return
 
         logging.info("Creating group connections (%d groups match)", len(matching_conns))
@@ -499,10 +496,10 @@ class ConnectionManagerBase:
         ):
             if self._load_offsets:
                 conn_options["synapses_offset"] = extra_params["synapse_index"][0]
-            # Create all synapses. No need to lock since the whole file is consumed
             cur_conn = pop.get_or_create_connection(sgid, tgid, **conn_options)
             if cur_conn.locked:  # Already created by connect_group, from this file
                 continue
+            # No need to lock: the whole file is consumed
             self._add_synapses(cur_conn, syns_params, None, offset)
 
     def connect_group(

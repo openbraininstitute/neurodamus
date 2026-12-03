@@ -50,7 +50,7 @@ def _all_ranks_weights(nd, src_pop, dst_pop):
 def test_a_single_weight0_override(create_tmp_simulation_config_file, ring_a_weights, mpi_ranks):
     nd = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
     ring_a = nd.circuits.get_node_manager("RingA")
-    assert comm.allgather(len(ring_a.local_nodes)) != [3, 0], "RingA must span both ranks"
+    assert all(comm.allgather(len(ring_a.local_nodes))), "RingA must span both ranks"
 
     assert _all_ranks_weights(nd, "RingA", "RingA") == ring_a_weights
     assert _all_ranks_weights(nd, "RingB", "RingB") == {(0, 1): 1, (1, 0): 1}

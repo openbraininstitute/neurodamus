@@ -700,9 +700,9 @@ def test_edges_outside_the_overrides_carry_spikes(create_tmp_simulation_config_f
     Nd.finitialize()  # reinit for the recordings to be registered
     nd.run()
 
-    v_rest = {raw_gid: trace[49] for raw_gid, trace in traces.items()}  # just before 5 ms
+    v_rest = traces[2][int(5 / Nd.dt) - 1]  # just before the stimulus, at 5 ms
     assert max(traces[1]) > 0  # the stimulated cell spikes
-    assert max(traces[2]) - v_rest[2] > 1  # mV: an EPSP
+    assert max(traces[2]) - v_rest > 1  # mV: an EPSP
 
 
 @pytest.mark.parametrize(("create_tmp_simulation_config_file", "synapses"), [

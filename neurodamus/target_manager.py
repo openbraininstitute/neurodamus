@@ -245,7 +245,9 @@ class TargetManager:
 
     def has_whole_population(self, target_name, population) -> bool:
         """Whether a target holds every node of a population"""
-        size = self._nodeset_reader and self._nodeset_reader.population_size(population)
+        if not self._nodeset_reader:
+            return False
+        size = self._nodeset_reader.population_size(population)
         return bool(size) and self.get_target(target_name, population).gid_count() == size
 
     @lru_cache  # ruff: ignore[cached-instance-method]
@@ -387,7 +389,9 @@ class NodeSetReader:
     def population_size(self, pop_name):
         """Number of nodes in a population, or None if no node file holds it"""
         storage = self._population_stores.get(pop_name)
-        return storage and storage.open_population(pop_name).size
+        if storage is None:
+            return None
+        return storage.open_population(pop_name).size
 
     @property
     def names(self):
