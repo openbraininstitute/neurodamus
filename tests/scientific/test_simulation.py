@@ -7,6 +7,7 @@ from scipy.signal import find_peaks
 
 from neurodamus import Neurodamus
 from neurodamus.gap_junction import GapJunctionManager
+from neurodamus.node import Node
 
 SIM_DIR = Path(__file__).parent.parent.absolute() / "simulations"
 
@@ -66,8 +67,16 @@ def test_v5_sonata_config(create_tmp_simulation_config_file):
         "simconfig_file": "simulation_config.json"
     }
 ], indirect=True)
-def test_v5_gap_junction(create_tmp_simulation_config_file):
+@pytest.mark.parametrize("skip_unreplayed", [False, True])
+def test_v5_gap_junction(create_tmp_simulation_config_file, monkeypatch, skip_unreplayed):
     from neuron import h
+    # The connections of external_default, the virtual population of the cells outside this
+    # extracted circuit, cannot fire: no input replays it and the cells have no minis. Neurodamus
+    # leaves them out (Node._can_skip_unreplayed_connections), so the connection structure below
+    # is only checked with all of them created. Both runs must simulate the same voltages and
+    # spikes: the left out connections are silent.
+    if not skip_unreplayed:
+        monkeypatch.setattr(Node, "_can_skip_unreplayed_connections", lambda *_: False)
     config_file = create_tmp_simulation_config_file
     nd = Neurodamus(config_file, disable_reports=True)
 
@@ -81,15 +90,21 @@ def test_v5_gap_junction(create_tmp_simulation_config_file):
     assert syn_manager is syn_manager_2
     del syn_manager_2
 
-    assert syn_manager.connection_count == 509
-    assert len(syn_manager._populations) == 1  # connectivity and projections get merged
+    if not skip_unreplayed:
+        assert syn_manager.connection_count == 509
+        assert len(syn_manager._populations) == 1  # connectivity and projections get merged
 
-    cell1_src_gids = np.array([c.sgid for c in syn_manager.get_connections(0)], dtype="int")
-    proj_syn_manager = nd.circuits.get_edge_manager("thalamus-proj32-blob_projections", "default")
-    projections_src_gids = np.array([c.sgid for c in proj_syn_manager.get_connections(0)],
-                                    dtype="int")
-    assert len(projections_src_gids) == 17
-    assert len(cell1_src_gids) == 316
+        cell1_src_gids = np.array([c.sgid for c in syn_manager.get_connections(0)], dtype="int")
+        proj_syn_manager = nd.circuits.get_edge_manager(
+            "thalamus-proj32-blob_projections", "default"
+        )
+        projections_src_gids = np.array(
+            [c.sgid for c in proj_syn_manager.get_connections(0)], dtype="int"
+        )
+        assert len(projections_src_gids) == 17
+        assert len(cell1_src_gids) == 316
+    else:
+        assert syn_manager.connection_count == 0
 
     gj_manager = nd.circuits.get_edge_manager("default", "default", GapJunctionManager)
     # Ensure we got our GJ instantiated and bi-directional
