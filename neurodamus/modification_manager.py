@@ -504,10 +504,13 @@ class CompartmentSetModification(BaseASTModification):
         napply = 0
         population = PopulationNodes.get(target.population)
         if population is None:
-            return napply
+            raise ConfigurationError(
+                f"Unknown compartment set population: {target.population}. "
+                f"Known populations: {', '.join(p.name for p in PopulationNodes.all())}"
+            )
         local_gids = set(cell_manager.get_final_gids())
 
-        for cl in target.filtered_iter(target.node_ids()):
+        for cl in target:
             gid = population.offset + cl.node_id  # node ids are raw, local gids offset
             if cl.node_id > population.max_gid or gid not in local_gids:
                 continue  # not local, or past the population's ids (into the next one's)

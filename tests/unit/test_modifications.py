@@ -680,7 +680,6 @@ def test_modification_augassign_multiple_types(
         ("RingA", [("RingB", [0])], set()),  # RingB not simulated: not RingA's gid 0
         ("RingB", [("RingB", [0])], {1000}),  # offset kept when RingA is not simulated
         ("Mosaic", [("RingA", [1000])], set()),  # past RingA's ids: not RingB's gid 1000
-        ("Mosaic", [("NoSuchPop", [0])], set()),
         ("Mosaic", [("RingB", [])], set()),
     ],
 )
@@ -688,12 +687,37 @@ def test_modification_compartment_set_population_offset(
     ringtest_baseconfig, tmp_path, node_set, compartment_sets, modified_gids
 ):
     """Compartment-set node ids are raw ids of their population, offset to gids."""
+    n = _compartment_set_modification_node(
+        ringtest_baseconfig, tmp_path, node_set, compartment_sets
+    )
+    gids = [int(gid) for gid in n.circuits.global_manager.get_final_gids()]
+    before = {gid: Nd._pc.gid2cell(gid).soma[0].gnabar_hh for gid in gids}
+    n.enable_modifications()
+
+    after = {gid: Nd._pc.gid2cell(gid).soma[0].gnabar_hh for gid in gids}
+    assert {gid for gid in gids if after[gid] != before[gid]} == modified_gids
+    assert all(np.isclose(after[gid], 1.5) for gid in modified_gids)
+
+
+def test_modification_compartment_set_unknown_population(ringtest_baseconfig, tmp_path):
+    n = _compartment_set_modification_node(
+        ringtest_baseconfig, tmp_path, "Mosaic", [("NoSuchPop", [0])]
+    )
+    with pytest.raises(
+        ConfigurationError,
+        match=r"Unknown compartment set population: NoSuchPop\. Known populations: RingA, RingB",
+    ):
+        n.enable_modifications()
+
+
+def _compartment_set_modification_node(config, tmp_path, node_set, compartment_sets):
+    """Node with cells created and one `gnabar_hh = 1.5` modification per compartment set,
+    given as (population, node ids) at soma(0.5)."""
     sets = {
         f"cs{i}": {"population": pop, "compartment_set": [[nid, 0, 0.5] for nid in node_ids]}
         for i, (pop, node_ids) in enumerate(compartment_sets)
     }
     (tmp_path / "compartment_sets.json").write_text(json.dumps(sets))
-    config = ringtest_baseconfig
     config["node_set"] = node_set
     config["compartment_sets_file"] = str(tmp_path / "compartment_sets.json")
     config["conditions"]["modifications"] = [
@@ -710,13 +734,7 @@ def test_modification_compartment_set_population_offset(
     n = Node(str(tmp_path / "simulation_config.json"))
     n.load_targets()
     n.create_cells()
-    gids = [int(gid) for gid in n.circuits.global_manager.get_final_gids()]
-    before = {gid: Nd._pc.gid2cell(gid).soma[0].gnabar_hh for gid in gids}
-    n.enable_modifications()
-
-    after = {gid: Nd._pc.gid2cell(gid).soma[0].gnabar_hh for gid in gids}
-    assert {gid for gid in gids if after[gid] != before[gid]} == modified_gids
-    assert all(np.isclose(after[gid], 1.5) for gid in modified_gids)
+    return n
 
 
 @pytest.mark.parametrize(
