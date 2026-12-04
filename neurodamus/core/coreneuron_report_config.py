@@ -10,6 +10,7 @@ from typing import Union, get_args, get_origin, get_type_hints
 
 import libsonata
 
+from ._mpi import MPI
 from ._utils import run_only_rank0
 
 
@@ -46,6 +47,8 @@ class CoreReportConfigEntry:
     gids: list[int] = field(default_factory=list, init=False)
     points_section_ids: list[int] = field(default_factory=list, init=False)
     points_compartment_ids: list[int] = field(default_factory=list, init=False)
+    # this rank's compartment-set points, gathered to rank 0 by gather_compartment_set_points
+    local_points: tuple = field(default=(), init=False, repr=False)
 
     def __post_init__(self):
         # type coercion and path resolution
@@ -178,7 +181,7 @@ class CoreReportConfigEntry:
             compartment_ids = [
                 sec.sec(x).node_index() for i in rep_params.points for _section_id, sec, x in i
             ]
-            entry.set_points(gids, section_ids, compartment_ids)
+            entry.local_points = (gids, section_ids, compartment_ids)
         else:
             entry.set_gids(rep_params.target.gids(raw_gids=False))
         return entry
@@ -208,6 +211,32 @@ class CoreReportConfig:
         if spike_path is not None:
             # Get only the spike file name
             self.spike_filename = spike_path.rsplit("/", maxsplit=1)[-1]
+
+    def gather_compartment_set_points(self):
+        """Give rank 0, which alone writes report.conf, every rank's compartment-set points.
+
+        Collective: call on all ranks. A report with no points on any rank is dropped.
+        """
+        local = {
+            name: entry.local_points
+            for name, entry in self.reports.items()
+            if entry.report_type == "compartment_set"
+        }
+        all_ranks = MPI.py_gather(local, 0)
+        if MPI.rank != 0:
+            return
+        for name in local:
+            # ranks hold disjoint cells, so each gid's points stay contiguous
+            gids, section_ids, compartment_ids = [], [], []
+            for rank_points in all_ranks:
+                if name in rank_points:
+                    gids += rank_points[name][0]
+                    section_ids += rank_points[name][1]
+                    compartment_ids += rank_points[name][2]
+            if gids:
+                self.reports[name].set_points(gids, section_ids, compartment_ids)
+            else:
+                del self.reports[name]
 
     @run_only_rank0
     def dump(self, path: str | Path):
@@ -280,7 +309,9 @@ class CoreReportConfig:
 
     @staticmethod
     @run_only_rank0
-    def update_file(file_path: str, substitutions: dict[str, dict[str, int]]):
+    def update_file(
+        file_path: str, substitutions: dict[str, dict[str, int]], missing_ok: Iterable[str] = ()
+    ):
         """Update a report configuration file by applying attribute substitutions to
         one or more reports.
 
@@ -288,6 +319,8 @@ class CoreReportConfig:
             file_path (str): Path to the configuration file to load and update.
             substitutions (dict[str, dict[str, int]]): A mapping from report names
                 to dictionaries of attribute-value pairs to be updated.
+            missing_ok: Reports that may be absent from the file, such as compartment-set
+                reports with no points, which are left out of it.
 
         Example:
             >>> substitutions = {"r1": {"buffer_size": 11}}
@@ -296,6 +329,8 @@ class CoreReportConfig:
         """
         conf = CoreReportConfig.load(file_path)
         for report_name, targets in substitutions.items():
+            if report_name in missing_ok and report_name not in conf.reports:
+                continue
             report = conf.reports[report_name]
             for attr, new_val in targets.items():
                 if not hasattr(report, attr):

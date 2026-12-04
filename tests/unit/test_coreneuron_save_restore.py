@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from tests import utils
+from tests.conftest import RINGTEST_DIR
 
 from neurodamus.core.coreneuron_report_config import CoreReportConfig
 class UnexpectedFileError(Exception):
@@ -226,7 +227,19 @@ def test_file_placement_keep_build_save(create_tmp_simulation_config_file):
                     "start_time": 0.0,
                     "end_time": 40.0,
                 },
+                # csA is on RingA: no point, so left out of report.conf, and the restore
+                # must not look for it
+                "empty_cs_v": {
+                    "type": "compartment_set",
+                    "compartment_set": "csA",
+                    "cells": "RingB",
+                    "variable_name": "v",
+                    "dt": 1,
+                    "start_time": 0.0,
+                    "end_time": 40.0,
+                },
             },
+            "compartment_sets_file": str(RINGTEST_DIR / "compartment_sets.json"),
             "run": {
                 "tstop": 0,
             },
@@ -269,6 +282,7 @@ def test_full_run_vs_save_restore(create_tmp_simulation_config_file):
     report_confs = CoreReportConfig.load(f"checkpoint_{t[1]}/report.conf")
     assert report_confs.reports["soma_v.h5"].end_time == t[1]
     assert report_confs.reports["compartment_i.h5"].end_time == t[1]
+    assert "empty_cs_v.h5" not in report_confs.reports
 
     update_sim_conf(t[2], f"output_{t[1]}_{t[2]}")
 

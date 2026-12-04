@@ -534,29 +534,29 @@ class NodesetTarget:
 
     def get_local_gids(self, raw_gids=False):
         """Return the list of target gids in this rank (with offset)"""
-        assert self.local_nodes, "Local nodes not set"
-
-        def pop_gid_intersect(nodeset: SelectionNodeSet, raw_gids):
-            for local_ns in self.local_nodes:
-                if local_ns.population_name == nodeset.population_name:
-                    return nodeset.intersection(local_ns, raw_gids)
-            return libsonata.Selection([])
-
         if raw_gids:
             assert len(self.nodesets) == 1, "Multiple populations when asking for raw gids"
-            return pop_gid_intersect(self.nodesets[0], raw_gids=True).flatten()
+            return self._local_selection(self.nodesets[0], raw_gids=True).flatten()
 
         return reduce(
             or_,
-            (pop_gid_intersect(ns, raw_gids=False) for ns in self.nodesets),
+            (self._local_selection(ns, raw_gids=False) for ns in self.nodesets),
             libsonata.Selection([]),
         ).flatten()
+
+    def _local_selection(self, nodeset: SelectionNodeSet, raw_gids) -> libsonata.Selection:
+        """Return the cells of `nodeset` on this rank"""
+        assert self.local_nodes, "Local nodes not set"
+        for local_ns in self.local_nodes:
+            if local_ns.population_name == nodeset.population_name:
+                return nodeset.intersection(local_ns, raw_gids)
+        return libsonata.Selection([])
 
     def get_point_list_from_compartment_set(
         self, cell_manager, compartment_set
     ) -> compat.List[TargetPointList]:
         """Builds a list of points grouped by GID from a compartment set,
-        mapping sections and offsets for each relevant population.
+        mapping sections and offsets for the target's cells on this rank.
 
         Note:
             The compartment locations in `compartment_set` are expected to be
@@ -568,8 +568,12 @@ class NodesetTarget:
         if population_name not in self.population_names:
             return point_list
         sel_node_set = self.populations[population_name]
+        local_selection = self._local_selection(sel_node_set, raw_gids=True)
+        # filtered_iter does not filter with an empty selection: it yields the whole set
+        if not local_selection.flat_size:
+            return point_list
 
-        for cl in compartment_set.filtered_iter(sel_node_set.selection(raw_gids=True)):
+        for cl in compartment_set.filtered_iter(local_selection):
             raw_gid, section_id, offset = cl.node_id, cl.section_id, cl.offset
             gid = sel_node_set._offset + raw_gid
             cell = cell_manager.get_cell(gid)

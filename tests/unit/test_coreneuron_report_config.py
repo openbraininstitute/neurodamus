@@ -260,3 +260,42 @@ def test_line_without_method_loads_as_by_cell(tmp_path):
     assert report.method == "by_cell"
     assert report.scaling == "Area"
     assert report.gids == [1, 2]
+
+
+def test_gather_compartment_set_points_drops_empty_reports():
+    conf = CoreReportConfig()
+    for name, points in (("cs", ([5, 5], [0, 2], [3, 7])), ("empty", ([], [], []))):
+        entry = CoreReportConfigEntry(
+            name, "t", "compartment_set", "v", "mV", "SONATA",
+            "Invalid", "Invalid", 0.1, 0.0, 1.0, buffer_size=8, scaling="none"
+        )
+        entry.local_points = points
+        conf.add_entry(entry)
+
+    conf.gather_compartment_set_points()
+
+    (entry,) = conf.reports.values()
+    assert entry.report_name == "cs"
+    assert entry.gids == [5, 5]
+    assert entry.points_section_ids == [0, 2]
+    assert entry.points_compartment_ids == [3, 7]
+
+
+def test_update_file_missing_ok(tmp_path):
+    file_path = tmp_path / "report.conf"
+    conf = CoreReportConfig()
+    entry = CoreReportConfigEntry(
+        "r1", "t1", "type1", "var1", "unit", "fmt",
+        "sec1", "comp1", 0.1, 0.0, 1.0, buffer_size=8, scaling="scale"
+    )
+    entry.set_gids([1, 2, 3])
+    conf.add_entry(entry)
+    conf.set_pop_offsets({"pop1": 10})
+    conf.dump(file_path)
+
+    substitutions = {"r1": {"end_time": 5.0}, "unsaved": {"end_time": 5.0}}
+    CoreReportConfig.update_file(file_path, substitutions, missing_ok={"unsaved"})
+
+    assert CoreReportConfig.load(file_path).reports["r1"].end_time == 5.0
+    with pytest.raises(KeyError):
+        CoreReportConfig.update_file(file_path, substitutions)
