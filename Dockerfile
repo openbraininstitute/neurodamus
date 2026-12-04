@@ -72,7 +72,7 @@ RUN --mount=type=bind,source=ci/scripts/build-libsonatareport.sh,target=/tmp/bui
     && build-libsonatareport $LIBSONATAREPORT_COMMIT \
     && rm -rf /$BUILD_DIR/libsonatareport
 
-ARG LIBSONATA_COMMIT=v0.2.4
+ARG LIBSONATA_COMMIT=v0.3.0
 
 RUN --mount=type=bind,source=ci/scripts/build-libsonata.sh,target=/tmp/build-libsonata.sh \
     --mount=type=cache,target=/root/.cache/uv \
