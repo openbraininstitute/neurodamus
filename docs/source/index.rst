@@ -1,15 +1,17 @@
-============
-Neurodamus
-============
+.. include:: ../../README.rst
+    :end-before: .. substitutions
 
-This is the documentation of **Neurodamus**.
+License
+=======
 
+.. literalinclude:: ../../LICENSE.txt
+
+.. |banner| image:: ./img/neurodamus_banner_230701.png
 
 .. toctree::
    :maxdepth: 2
    :hidden:
 
-   Overview <overview>
    Inputs <inputs>
    Outputs <outputs>
    Run a Sonata Simulation <sonata-simulation>
@@ -24,11 +26,3 @@ This is the documentation of **Neurodamus**.
    More on Neurodamus Wiki <https://github.com/openbraininstitute/neurodamus/wiki>
    Module Reference <api/modules>
    Changelog <changes>
-
-
-Indices and tables
-==================
-
-* :ref:`genindex`
-* :ref:`modindex`
-* :ref:`search`
