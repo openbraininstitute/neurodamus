@@ -30,7 +30,7 @@ requires-python=">=3.11"
 [project.optional-dependencies]
 plotting=['matplotlib'] # only for Neurodamus HL API
 full=['morphio', 'NEURON']
-docs=['sphinx', 'sphinx-bluebrain-theme']
+docs=['sphinx>=8.2,<10', 'obi-sphinx-theme>=2.0.0']
 dryrun=['memray']
 
 [project.scripts]
@@ -38,9 +38,9 @@ neurodamus = "neurodamus.commands:neurodamus"
 neurodamus-compile-mods = "neurodamus.utils.compile_mods:compile_mods"
 
 [project.urls]
-Homepage = "https://github.com/BlueBrain/neurodamus"
-Repository = "https://github.com/BlueBrain/neurodamus.git"
-Tracker = "https://github.com/BlueBrain/neurodamus/issues"
+Homepage = "https://github.com/openbraininstitute/neurodamus"
+Repository = "https://github.com/openbraininstitute/neurodamus.git"
+Tracker = "https://github.com/openbraininstitute/neurodamus/issues"
 
 [tool.hatch.build.targets.sdist]
 only-include = [

@@ -36,7 +36,7 @@ you if there are any issues with the file.
     libsonata._libsonata.SonataError: Invalid value: '"compartment"' for key 'type'
 
 More info about the sections and valid values in the simulation config can be found `here
-<https://github.com/BlueBrain/sonata-extension/blob/master/source/sonata_simulation.rst>`__
+<https://github.com/openbraininstitute/sonata-extension/blob/master/source/sonata_simulation.rst>`__
 
 
 And how do I convert my spikes (out.dat) and binary reports (.bbp) to SONATA format?

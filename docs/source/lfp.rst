@@ -13,12 +13,12 @@ Required Format
 ~~~~~~~~~~~~~~~~
 
 To perform LFP calculation, a weights file is required. The weights file should follow a specific format to ensure proper functioning.
-More information about this file can be found in the `SONATA Simulation Specification <https://github.com/BlueBrain/sonata-extension/blob/master/source/sonata_tech.rst#format-of-the-electrodes_file>`_
+More information about this file can be found in the `SONATA Simulation Specification <https://github.com/openbraininstitute/sonata-extension/blob/master/source/sonata_tech.rst#format-of-the-electrodes_file>`_
 
 Generating the Electrodes File
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The electrodes file can be generated using specific steps and considerations. Code and instructions to generate these files can be found `here <https://github.com/BlueBrain/BlueRecording>`_
+The electrodes file can be generated using specific steps and considerations. Code and instructions to generate these files can be found `here <https://github.com/openbraininstitute/BlueRecording>`_
 
 Generating the LFP report
 --------------------------
