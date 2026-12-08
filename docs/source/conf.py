@@ -95,7 +95,7 @@ todo_include_todos = False
 autosummary_generate = []
 
 autodoc_mock_imports = [
-    "neuron", "mapping", "docopt", "h5py", "numpy"
+    "neuron", "mapping", "docopt", "h5py"
 ]
 
 # -- Options for HTML output ----------------------------------------------
