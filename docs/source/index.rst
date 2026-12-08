@@ -5,11 +5,9 @@ Neurodamus
 This is the documentation of **Neurodamus**.
 
 
-Contents
-========
-
 .. toctree::
    :maxdepth: 2
+   :hidden:
 
    Overview <overview>
    Inputs <inputs>
