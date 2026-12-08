@@ -321,6 +321,33 @@ def test_gap_junction_node_corrections_legacy_precedence(capsys, create_tmp_simu
     assert sorted(gj_manager.holding_ic_per_gid) == [0, 2]
 
     assert re.search(
-        r"Population RingC: legacy beta_features file used instead of gj_g_pas",
+        r"Population RingC: gj_g_pas skipped because of beta_features",
+        capsys.readouterr().out,
+    )
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file",
+    [_gj_corrections_config(beta_features={
+        "gapjunction_target_population": "RingC",
+        "procedure_type": "find_holding_current",
+        "gjc": 0.2,
+        "vc_amp": str(RINGTEST_DIR / "gapjunctions" / "test_holding_voltage.hdf5"),
+    })],
+    indirect=True,
+)
+def test_gap_junction_node_corrections_find_holding_current(capsys, create_tmp_simulation_config_file):
+    """find_holding_current keeps gj_g_pas but does not inject gj_holding_current it measures"""
+    nd = Neurodamus(create_tmp_simulation_config_file)
+
+    cell_manager = nd.circuits.get_node_manager("RingC")
+    _assert_g_pas(cell_manager.getCell(0), 0.033)
+    _assert_g_pas(cell_manager.getCell(2), 0.044)
+    gj_manager = nd.circuits.get_edge_manager("RingC", "RingC", GapJunctionManager)
+    assert gj_manager.holding_ic_per_gid == {}
+    assert len(gj_manager.seclamp_per_gid) == 2
+
+    assert re.search(
+        r"Population RingC: gj_holding_current skipped because of beta_features",
         capsys.readouterr().out,
     )

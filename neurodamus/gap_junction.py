@@ -115,7 +115,9 @@ class GapJunctionManager(ConnectionManagerBase):
             node_holding_ic = apply_node_corrections(
                 self.cell_manager,
                 skip_g_pas=bool(legacy_settings.get("load_g_pas_file")),
-                skip_holding=bool(legacy_settings.get("manual_MEComboInfo_file")),
+                # find_holding_current measures the holding current: don't inject it as well
+                skip_holding=bool(legacy_settings.get("manual_MEComboInfo_file"))
+                or legacy_settings.get("procedure_type") == "find_holding_current",
             )
             if node_holding_ic:
                 self.holding_ic_per_gid = node_holding_ic
