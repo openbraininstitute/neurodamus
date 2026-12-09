@@ -1,17 +1,17 @@
-============
-Neurodamus
-============
+.. include:: ../../README.rst
+    :end-before: .. substitutions
 
-This is the documentation of **Neurodamus**.
+License
+=======
 
+.. literalinclude:: ../../LICENSE.txt
 
-Contents
-========
+.. |banner| image:: ./img/neurodamus_banner_230701.png
 
 .. toctree::
    :maxdepth: 2
+   :hidden:
 
-   Overview <overview>
    Inputs <inputs>
    Outputs <outputs>
    Run a Sonata Simulation <sonata-simulation>
@@ -23,14 +23,6 @@ Contents
    Neuromodulation <neuromodulation>
    Building MOD files <build_mod_files>
    Memory Load Balance Tutorial <memory_load_balance>
-   More on Neurodamus Wiki <https://github.com/BlueBrain/neurodamus/wiki>
+   More on Neurodamus Wiki <https://github.com/openbraininstitute/neurodamus/wiki>
    Module Reference <api/modules>
    Changelog <changes>
-
-
-Indices and tables
-==================
-
-* :ref:`genindex`
-* :ref:`modindex`
-* :ref:`search`

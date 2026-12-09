@@ -95,25 +95,29 @@ todo_include_todos = False
 autosummary_generate = []
 
 autodoc_mock_imports = [
-    "neuron", "mapping", "docopt", "h5py", "numpy"
+    "neuron", "mapping", "docopt", "h5py"
 ]
-# work around changes to `sphinx` 9 that are incompatible with `sphinx-bluebrain-theme`
-autodoc_use_legacy_class_based = True
 
 # -- Options for HTML output ----------------------------------------------
 
 # The theme to use for HTML and HTML Help pages.  See the documentation for
 # a list of builtin themes.
-html_theme = 'sphinx-bluebrain-theme'
+html_theme = 'obi_sphinx_theme'
 
-# Static files
-html_static_path = ['_static']
-html_css_files = ['custom.css']
 
 # Theme options are theme-specific and customize the look and feel of a theme
 # further.  For a list of options available for each theme, see the
 # documentation.
-html_theme_options = {"metadata_distribution": "neurodamus"}
+html_theme_options = {
+    "icon_links": [
+        {
+            "name": "GitHub",
+            "url": "https://github.com/openbraininstitute/neurodamus",
+            "icon": "fa-brands fa-github",
+        },
+    ],
+    "navbar_align": "left",
+}
 
 # Output file base name for HTML help builder.
 htmlhelp_basename = 'python_doc'

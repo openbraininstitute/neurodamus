@@ -6,11 +6,11 @@ Neuro-Glia-Vasculature (NGV)
    :align: center
 
 
-The explaination here is loosely based on the `tiny_CI <https://github.com/BlueBrain/MultiscaleRun/tree/main/multiscale_run/templates/tiny_CI>`_ simulation example. The rest of the data for this simulation can be downloaded from here:
+The explaination here is loosely based on the `tiny_CI <https://github.com/openbraininstitute/MultiscaleRun/tree/main/multiscale_run/templates/tiny_CI>`_ simulation example. The rest of the data for this simulation can be downloaded from here:
 
 .. code-block:: bash
 
-   wget https://github.com/BlueBrain/MultiscaleRun/releases/download/0.8.2/tiny_CI_neurodamus_release-v0.8.2.tar.gz
+   wget https://github.com/openbraininstitute/MultiscaleRun/releases/download/0.8.2/tiny_CI_neurodamus_release-v0.8.2.tar.gz
 
 
 The NGV simulation requires three node populations, each stored in separate files: **neocortex_neurons**, **astrocytes**, and **vasculature**.
