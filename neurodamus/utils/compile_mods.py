@@ -411,8 +411,14 @@ def _materialize_cache_entry(
     _touch_cache_entry(cache_entry)
     try:
         _copy_cache_entry(cache_entry, output_dir)
-    except FileNotFoundError:
-        L.warning("Cache entry disappeared while copying; rebuilding: %s", cache_entry)
+    # Losing the entry mid-`copytree` raises `shutil.Error` (an OSError), not FileNotFoundError.
+    # `_compile_into_cache` is a no-op if the entry is still valid, so other errors just retry once.
+    except OSError as error:
+        L.warning(
+            "Could not copy cache entry `%s` (%s); rebuilding if needed and retrying",
+            cache_entry,
+            error,
+        )
         _compile_into_cache(mod_files, cache_entry, nrnivmodl, options)
         _touch_cache_entry(cache_entry)
         _copy_cache_entry(cache_entry, output_dir)
