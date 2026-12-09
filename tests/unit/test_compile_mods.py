@@ -1,4 +1,5 @@
 import argparse
+import errno
 import importlib.metadata
 import json
 import logging
@@ -961,8 +962,161 @@ def test__materialize_rebuilds_when_entry_disappears_during_copy(tmp_path, caplo
 
     assert calls["n"] == 2
     assert run.call_count == 1
-    assert "disappeared while copying" in caplog.text
+    assert "rebuilding if needed" in caplog.text
     assert Path(env["NRNMECH_LIB_PATH"]).exists()
+
+
+def _patch_copytree_hook(hook):
+    """Run `hook` once, after the first file `shutil.copytree` copies out of a cache entry.
+
+    `copytree` binds `copy_function=shutil.copy2` at definition time, so patching `copy2` alone
+    does not reach it.
+    """
+    real_copytree = shutil.copytree
+    state = {"fired": False}
+
+    def copy_then_hook(src, dst):
+        shutil.copy2(src, dst)
+        if not state["fired"]:
+            state["fired"] = True
+            hook()
+
+    def copytree(src, dst, **kwargs):
+        return real_copytree(src, dst, copy_function=copy_then_hook, **kwargs)
+
+    return patch("neurodamus.utils.compile_mods.shutil.copytree", side_effect=copytree)
+
+
+def _populated_cache(tmp_path):
+    cache_dir = tmp_path / "cache"
+    input_dir = tmp_path / "inputs"
+    write(input_dir / "a.mod", b"mod file")
+    opts = options()
+    with patch("neurodamus.utils.compile_mods.subprocess.run", side_effect=fake_nrnivmodl):
+        test_module._build_mod_files([input_dir], tmp_path / "first", "echo", opts, cache_dir)
+    mod_files = test_module._get_mod_files([input_dir])
+    entry = test_module._cache_entry_path(cache_dir, test_module._cache_entry_key(mod_files, opts))
+    assert test_module._is_cache_entry_valid(mod_files, entry, opts)
+    return cache_dir, input_dir, opts, mod_files, entry
+
+
+def _rename_away(entry):
+    entry.rename(test_module._to_delete_dir(entry))
+
+
+def _empty_in_place(entry):
+    """A cleaner deleting contents in place, leaving the (now invalid) entry directory."""
+    for item in entry.iterdir():
+        if item.is_dir():
+            shutil.rmtree(item)
+        else:
+            item.unlink()
+
+
+@pytest.mark.parametrize(
+    "vanish",
+    [_rename_away, shutil.rmtree, _empty_in_place],
+    ids=["renamed-away", "deleted", "emptied-in-place"],
+)
+def test__materialize_rebuilds_when_entry_vanishes_during_copytree(tmp_path, caplog, vanish):
+    """Issue #618: losing the entry mid-`copytree` raises `shutil.Error`, not FileNotFoundError."""
+    cache_dir, input_dir, opts, mod_files, entry = _populated_cache(tmp_path)
+    output = tmp_path / "second"
+
+    with (
+        caplog.at_level(logging.WARNING),
+        _patch_copytree_hook(lambda: vanish(entry)),
+        patch("neurodamus.utils.compile_mods.subprocess.run", side_effect=fake_nrnivmodl) as run,
+    ):
+        env = test_module._build_mod_files([input_dir], output, "echo", opts, cache_dir)
+
+    assert run.call_count == 1
+    assert "rebuilding if needed" in caplog.text
+    assert test_module._is_cache_entry_valid(mod_files, entry, opts)
+    assert Path(env["NRNMECH_LIB_PATH"]).exists()
+    # The retry replaces the partial copy with a complete one.
+    assert test_module._is_cache_entry_valid(mod_files, output, opts)
+    assert sorted(p.relative_to(output) for p in output.rglob("*")) == sorted(
+        p.relative_to(entry) for p in entry.rglob("*")
+    )
+    assert list(entry.parent.glob(f"{test_module._STAGING_PREFIX}*")) == []
+
+
+def test__materialize_retries_without_rebuild_when_entry_replaced_during_copy(tmp_path):
+    """A concurrent process republished a valid entry after ours vanished: reuse it."""
+    cache_dir, input_dir, opts, _mod_files, entry = _populated_cache(tmp_path)
+    spare = tmp_path / "spare"
+    shutil.copytree(entry, spare)
+    real_copytree = shutil.copytree
+    fired = []
+
+    def copytree(src, dst, **kwargs):
+        """Lose the entry mid-copy, then have another process republish it."""
+
+        def copy_then_vanish(s, d):
+            shutil.copy2(s, d)
+            if not fired:
+                fired.append(1)
+                _rename_away(entry)
+
+        try:
+            return real_copytree(src, dst, copy_function=copy_then_vanish, **kwargs)
+        except shutil.Error:
+            if not entry.exists():
+                spare.rename(entry)
+            raise
+
+    with (
+        patch("neurodamus.utils.compile_mods.shutil.copytree", side_effect=copytree) as tree,
+        patch("neurodamus.utils.compile_mods.subprocess.run", side_effect=fake_nrnivmodl) as run,
+    ):
+        env = test_module._build_mod_files(
+            [input_dir], tmp_path / "second", "echo", opts, cache_dir
+        )
+
+    assert run.call_count == 0
+    assert not spare.exists()  # the failure path ran
+    assert tree.call_count >= 2
+    assert Path(env["NRNMECH_LIB_PATH"]).exists()
+
+
+def test__materialize_raises_persistent_copy_error_without_rebuild(tmp_path):
+    """Copy errors unrelated to the entry (e.g. full output disk) are not masked by rebuilds."""
+    cache_dir, input_dir, opts, mod_files, entry = _populated_cache(tmp_path)
+
+    def no_space(_src, _dst):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    with (
+        patch("neurodamus.utils.compile_mods.shutil.copy2", side_effect=no_space) as copy2,
+        patch("neurodamus.utils.compile_mods.subprocess.run", side_effect=fake_nrnivmodl) as run,
+        pytest.raises(OSError, match="No space left"),
+    ):
+        test_module._build_mod_files([input_dir], tmp_path / "second", "echo", opts, cache_dir)
+
+    assert run.call_count == 0
+    assert copy2.call_count == 2  # one attempt and one retry, no loop
+    assert test_module._is_cache_entry_valid(mod_files, entry, opts)
+
+
+def test__materialize_raises_when_rebuilt_entry_vanishes_again(tmp_path):
+    """Only one rebuild is attempted; losing the rebuilt entry too fails the build."""
+    cache_dir, input_dir, opts, _mod_files, entry = _populated_cache(tmp_path)
+    real_copytree = shutil.copytree
+
+    def copytree(src, dst, **kwargs):
+        if Path(src).parent == entry:
+            _rename_away(entry)
+        return real_copytree(src, dst, **kwargs)
+
+    with (
+        patch("neurodamus.utils.compile_mods.shutil.copytree", side_effect=copytree),
+        patch("neurodamus.utils.compile_mods.subprocess.run", side_effect=fake_nrnivmodl) as run,
+        pytest.raises(OSError, match="No such file"),
+    ):
+        test_module._build_mod_files([input_dir], tmp_path / "second", "echo", opts, cache_dir)
+
+    assert run.call_count == 1
 
 
 def test__cache_entry_key_different_filename_same_content(tmp_path):
