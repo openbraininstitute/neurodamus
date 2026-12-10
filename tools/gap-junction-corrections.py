@@ -6,27 +6,13 @@ Sets /nodes/<population>/0/dynamics_params/gj_g_pas and gj_holding_current (floa
 cells without a correction), which neurodamus applies when the population's electrical edges
 onto itself are instantiated.
 
-Sources:
-  legacy   Calibration files of the original procedure (Oren Amsalem):
-           g_pas_passive.hdf5    g_pas/<gjc>/a<id>/<segment>[iteration]  (last iteration is used)
-           holding_per_gid.hdf5  holding_per_gid/<gjc>/a<id>
-  seclamp  Output of a neurodamus run with beta_features procedure_type "find_holding_current":
-           <output_dir>/gap_junction_seclamps/data_for_host_<rank>.p, the clamp currents per gid.
-           The last sample of each cell becomes gj_holding_current; gj_g_pas is not touched.
-
-Recalibrating gj_holding_current for another baseline (gj_g_pas does not depend on it):
-  1. Simulate without electrical edges, with the baseline inputs, and record each cell's
-     steady-state soma voltage into an HDF5 file v_per_gid/a<node_id> (mV).
-  2. Simulate with the electrical edges and the same inputs, and beta_features
-     {"gapjunction_target_population": <population>, "procedure_type": "find_holding_current",
-      "vc_amp": <file of step 1>}.
-  3. Run `gap-junction-corrections.py seclamp` on the output of step 2.
-  4. Validate: with the corrections, the cells should keep the voltages of step 1.
+Source: calibration files of the original procedure (Oren Amsalem):
+  g_pas_passive.hdf5    g_pas/<gjc>/a<id>/<segment>[iteration]  (last iteration is used)
+  holding_per_gid.hdf5  holding_per_gid/<gjc>/a<id>
 """
 
 import argparse
 import json
-import pickle  # ruff: ignore[suspicious-pickle-import]
 from pathlib import Path
 
 import h5py
@@ -49,23 +35,6 @@ def read_legacy(g_pas_file, holding_file, gjc):
     return g_pas, holding
 
 
-def read_seclamp(output_dir, population):
-    """Return {node id: holding current} from the find_holding_current output."""
-    offsets = {}
-    for line in (
-        (Path(output_dir) / "populations_offset.dat").read_text(encoding="utf-8").splitlines()
-    ):
-        name, offset, _alias = line.split("::")
-        offsets[name.strip()] = int(offset)
-    holding = {}
-    for path in sorted((Path(output_dir) / "gap_junction_seclamps").glob("data_for_host_*.p")):
-        with open(path, "rb") as f:
-            # written by neurodamus (GapJunctionManager.save_seclamp): trusted
-            for gid, trace in pickle.load(f).items():  # ruff: ignore[suspicious-pickle-usage]
-                holding[int(gid) - offsets[population]] = float(trace[-1])
-    return holding
-
-
 def to_columns(values_by_id, n_nodes, key_offset=0, id_mapping=None):
     """Turn {key: value} into a float32 array over the population, NaN where missing."""
     column = np.full(n_nodes, np.nan, dtype=np.float32)
@@ -83,24 +52,23 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("source", choices=("legacy", "seclamp"))
+    parser.add_argument("source", choices=("legacy",), help="the legacy calibration files")
     parser.add_argument("nodes_file")
     parser.add_argument("population")
-    parser.add_argument("--g-pas", help="legacy: g_pas_passive.hdf5")
-    parser.add_argument("--holding", help="legacy: holding_per_gid.hdf5")
-    parser.add_argument("--gjc", default="0.2", help="legacy: gap junction conductance group")
+    parser.add_argument("--g-pas", required=True, help="g_pas_passive.hdf5")
+    parser.add_argument("--holding", required=True, help="holding_per_gid.hdf5")
+    parser.add_argument("--gjc", default="0.2", help="gap junction conductance group")
     parser.add_argument(
         "--key-offset",
         type=int,
         default=0,
-        help="legacy: subtracted from the a<id> keys (1 if they are 1-based)",
+        help="subtracted from the a<id> keys (1 if they are 1-based)",
     )
     parser.add_argument(
         "--id-mapping",
-        help="legacy: id_mapping.json of an extracted circuit, if the keys are "
+        help="id_mapping.json of an extracted circuit, if the keys are "
         "ids of the circuit it was extracted from (original_id -> new_id)",
     )
-    parser.add_argument("--output-dir", help="seclamp: output directory of the simulation")
     parser.add_argument("--force", action="store_true", help="overwrite existing columns")
     parser.add_argument("--dry-run", action="store_true", help="report, but don't write")
     args = parser.parse_args()
@@ -108,22 +76,15 @@ def main():
     with h5py.File(args.nodes_file, "r") as f:
         n_nodes = len(f[f"nodes/{args.population}/node_type_id"])
 
-    if args.source == "legacy":
-        g_pas, holding = read_legacy(args.g_pas, args.holding, args.gjc)
-        mapping = None
-        if args.id_mapping:
-            entry = json.loads(Path(args.id_mapping).read_text(encoding="utf-8"))[args.population]
-            mapping = dict(zip(entry["original_id"], entry["new_id"], strict=True))
-        columns = {
-            "gj_g_pas": to_columns(g_pas, n_nodes, args.key_offset, mapping),
-            "gj_holding_current": to_columns(holding, n_nodes, args.key_offset, mapping),
-        }
-    else:
-        columns = {
-            "gj_holding_current": to_columns(
-                read_seclamp(args.output_dir, args.population), n_nodes
-            )
-        }
+    g_pas, holding = read_legacy(args.g_pas, args.holding, args.gjc)
+    mapping = None
+    if args.id_mapping:
+        entry = json.loads(Path(args.id_mapping).read_text(encoding="utf-8"))[args.population]
+        mapping = dict(zip(entry["original_id"], entry["new_id"], strict=True))
+    columns = {
+        "gj_g_pas": to_columns(g_pas, n_nodes, args.key_offset, mapping),
+        "gj_holding_current": to_columns(holding, n_nodes, args.key_offset, mapping),
+    }
 
     for name, column in columns.items():
         n_set = int(np.isfinite(column).sum())
