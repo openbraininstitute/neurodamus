@@ -52,6 +52,7 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    parser.add_argument("source", choices=("legacy",), help="the legacy calibration files")
     parser.add_argument("nodes_file")
     parser.add_argument("population")
     parser.add_argument("--g-pas", required=True, help="g_pas_passive.hdf5")
