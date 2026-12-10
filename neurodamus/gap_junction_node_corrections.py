@@ -20,11 +20,8 @@ G_PAS_ATTR = "gj_g_pas"
 HOLDING_ATTR = "gj_holding_current"
 
 
-def apply_node_corrections(cell_manager, *, skip_g_pas=False, skip_holding=False):
+def apply_node_corrections(cell_manager):
     """Apply ``gj_g_pas`` / ``gj_holding_current`` to the local cells of ``cell_manager``.
-
-    ``skip_g_pas`` / ``skip_holding`` are set by the legacy beta_features: when the equivalent
-    legacy file is used, which then takes precedence, or (holding) in ``find_holding_current``.
 
     Returns:
         A dict {gid: IClamp} of the holding currents created; it must be kept alive.
@@ -37,11 +34,8 @@ def apply_node_corrections(cell_manager, *, skip_g_pas=False, skip_holding=False
 
     n_g_pas = 0
     holding_ic_per_gid = {}
-    for attr, skip in ((G_PAS_ATTR, skip_g_pas), (HOLDING_ATTR, skip_holding)):
+    for attr in (G_PAS_ATTR, HOLDING_ATTR):
         if attr not in population.dynamics_attribute_names:
-            continue
-        if skip:
-            logging.warning("Population %s: %s skipped because of beta_features", pop_name, attr)
             continue
         for gid, value in _finite_values(cell_manager, population, attr):
             cell = cell_manager.getCell(gid)

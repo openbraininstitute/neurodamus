@@ -216,7 +216,6 @@ class _SimConfig:
     stimuli = None
     reports = None
     modifications = None
-    beta_features = None
 
     # Hoc objects used
     _config_parser = None
@@ -289,7 +288,12 @@ class _SimConfig:
         cls.stimuli = cls._config_parser.parsedStimuli
         cls.reports = cls._config_parser.parsedReports
         cls.modifications = cls._config_parser.parsedModifications
-        cls.beta_features = cls._config_parser.beta_features
+        if cls._config_parser.beta_features:
+            raise ConfigurationError(
+                "beta_features are no longer supported. Gap junction corrections are read from "
+                "the node attributes gj_g_pas and gj_holding_current; "
+                "tools/gap-junction-corrections.py converts the legacy files."
+            )
         cls.cli_options = CliOptions(**(cli_options or {}))
 
         cls.dry_run = cls.cli_options.dry_run
