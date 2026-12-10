@@ -9,6 +9,7 @@ import numpy as np
 from .connection_manager import ConnectionManagerBase
 from .core import MPI, NeuronWrapper as Nd
 from .core.configuration import ConfigurationError, SimConfig
+from .gap_junction_node_corrections import apply_node_corrections
 from .gap_junction_user_corrections import load_user_modifications
 from .io.sonata_config import ConnectionTypes
 from .io.synapse_reader import SonataReader, SynapseParameters
@@ -94,9 +95,11 @@ class GapJunctionManager(ConnectionManagerBase):
 
     def finalize(self, *_, **_kw):
         super().finalize(conn_type="Gap-Junctions")
+        legacy_settings = {}
         if (
             gj_target_pop := SimConfig.beta_features.get("gapjunction_target_population")
         ) and self.cell_manager.population_name == gj_target_pop:
+            legacy_settings = SimConfig.beta_features
             logging.info("Load user modification on %s", self)
             self.holding_ic_per_gid, self.seclamp_per_gid = load_user_modifications(self)
             if self.seclamp_per_gid:
@@ -105,6 +108,19 @@ class GapJunctionManager(ConnectionManagerBase):
                 for gid, seclamp in self.seclamp_per_gid.items():
                     self.seclamp_current_per_gid_recorder[gid] = Nd.h.Vector()
                     self.seclamp_current_per_gid_recorder[gid].record(seclamp._ref_i)
+
+        # Node corrections apply only to gap junctions of a population with itself
+        src = self._src_cell_manager
+        if not src.is_virtual and src.population_name == self.cell_manager.population_name:
+            node_holding_ic = apply_node_corrections(
+                self.cell_manager,
+                skip_g_pas=bool(legacy_settings.get("load_g_pas_file")),
+                # find_holding_current measures the holding current: don't inject it as well
+                skip_holding=bool(legacy_settings.get("manual_MEComboInfo_file"))
+                or legacy_settings.get("procedure_type") == "find_holding_current",
+            )
+            if node_holding_ic:
+                self.holding_ic_per_gid = node_holding_ic
 
     @staticmethod
     def _finalize_conns(_final_tgid, conns, *_, **_kw):

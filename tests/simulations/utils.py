@@ -46,7 +46,9 @@ NODE_TYPES = [
     SonataAttribute("orientation_z", type=np.float32, prefix=True),
     SonataAttribute("radius", type=np.float32, prefix=True),
     SonataAttribute("start_diameter", type=np.float32, prefix=True),
-    SonataAttribute("end_diameter", type=np.float32, prefix=True)
+    SonataAttribute("end_diameter", type=np.float32, prefix=True),
+    SonataAttribute("dynamics_params/gj_g_pas", type=np.float32, prefix=True),
+    SonataAttribute("dynamics_params/gj_holding_current", type=np.float32, prefix=True)
 ]
 NODE_TYPES = {attr.name: attr for attr in NODE_TYPES}
 
