@@ -23,8 +23,7 @@ EXCEPTION_NODE_FILENAME = ".exception_node"
 """A file which controls which rank shows exception"""
 
 # beta_features keys of the gap junction corrections replaced by the node attributes
-# gj_g_pas and gj_holding_current: a config that still sets them fails instead of silently
-# running without the corrections
+# gj_g_pas and gj_holding_current: they are ignored, with a warning
 REMOVED_GAP_JUNCTION_BETA_FEATURES = frozenset(
     {
         "gapjunction_target_population",
@@ -308,10 +307,11 @@ class _SimConfig:
         cls.modifications = cls._config_parser.parsedModifications
         cls.beta_features = cls._config_parser.beta_features
         if removed := sorted(REMOVED_GAP_JUNCTION_BETA_FEATURES & cls.beta_features.keys()):
-            raise ConfigurationError(
-                f"beta_features {removed} of the gap junction corrections are no longer "
-                "supported. The corrections are read from the node attributes gj_g_pas and "
-                "gj_holding_current; tools/gap-junction-corrections.py converts the legacy files."
+            logging.warning(
+                "beta_features %s of the gap junction corrections are no longer supported and "
+                "are ignored. The corrections are read from the node attributes gj_g_pas and "
+                "gj_holding_current; tools/gap-junction-corrections.py converts the legacy files.",
+                removed,
             )
         cls.cli_options = CliOptions(**(cli_options or {}))
 

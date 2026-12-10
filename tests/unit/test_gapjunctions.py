@@ -7,7 +7,7 @@ import pytest
 from ..conftest import RINGTEST_DIR
 from neurodamus import Neurodamus
 from neurodamus.connection_manager import SynapseRuleManager
-from neurodamus.core.configuration import ConfigurationError, SimConfig
+from neurodamus.core.configuration import SimConfig
 from neurodamus.gap_junction import GapJunctionManager
 
 import numpy as np
@@ -160,13 +160,17 @@ def test_gap_junction_node_corrections_without_gap_junctions(capsys, create_tmp_
     [_gj_corrections_config(beta_features={"gapjunction_target_population": "RingC", "gjc": 0.2})],
     indirect=True,
 )
-def test_gap_junction_beta_features_rejected(create_tmp_simulation_config_file):
-    """The removed beta_features gap junction corrections fail instead of being ignored"""
-    with pytest.raises(
-        ConfigurationError,
-        match=r"beta_features \['gapjunction_target_population', 'gjc'\] .* no longer supported",
-    ):
-        Neurodamus(create_tmp_simulation_config_file)
+def test_gap_junction_beta_features_ignored(capsys, create_tmp_simulation_config_file):
+    """The removed beta_features gap junction corrections are ignored with a warning"""
+    nd = Neurodamus(create_tmp_simulation_config_file)
+    assert re.search(
+        r"beta_features \['gapjunction_target_population', 'gjc'\] .* are ignored",
+        capsys.readouterr().out,
+    )
+    gj_manager = nd.circuits.get_edge_manager("RingC", "RingC", GapJunctionManager)
+    connection = next(gj_manager.get_connections(post_gids=[2], pre_gids=[0]))
+    assert connection.synapses[0].g == 100  # gjc not applied
+    assert sorted(gj_manager.holding_ic_per_gid) == [0, 2]  # node corrections applied
 
 
 @pytest.mark.parametrize(
