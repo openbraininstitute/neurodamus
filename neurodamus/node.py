@@ -275,6 +275,124 @@ class CircuitManager:
         del self.node_managers
 
 
+# Skipping the connections that no replay can activate is only safe when nothing else needs
+# them. It is done only when every part of the simulation is known not to need them, so that a
+# new or unknown kind of projection, input, connection override or report keeps them all.
+
+#: Projection types that do not refer to the synapses of other connections
+SKIP_COMPATIBLE_PROJECTIONS = frozenset({ConnectionTypes.Synaptic, ConnectionTypes.GapJunction})
+
+#: Synapse helpers (``modoverride``, None for the default ones) whose mechanisms carry no current
+#: and change no state until a presynaptic event arrives. Not GluSynapse: its VDCC current
+#: follows the postsynaptic voltage.
+SKIP_COMPATIBLE_SYNAPSES = frozenset({None, "AMPANMDA", "GABAAB"})
+
+#: Inputs (``Pattern``) that act on the membrane, not on the synapses
+SKIP_COMPATIBLE_INPUTS = frozenset(
+    {
+        "SynapseReplay",
+        "Linear",
+        "RelativeLinear",
+        "Hyperpolarizing",
+        "SubThreshold",
+        "Pulse",
+        "Sinusoidal",
+        "Noise",
+        "ShotNoise",
+        "RelativeShotNoise",
+        "AbsoluteShotNoise",
+        "OrnsteinUhlenbeck",
+        "RelativeOrnsteinUhlenbeck",
+        "SEClamp",
+        "SpatiallyUniformEField",
+        "Replay",
+    }
+)
+
+#: Fields of a connection override that do not need the silent connections, whatever their value.
+#: ``spont_minis`` is compatible when zero, ``modoverride`` with one of SKIP_COMPATIBLE_SYNAPSES.
+SKIP_COMPATIBLE_OVERRIDE_FIELDS = frozenset(
+    {
+        "name",
+        "source",
+        "destination",
+        "weight",
+        "delay",
+        "synapse_configure",
+        "synapse_delay_override",
+        "neuromodulation_dtc",
+        "neuromodulation_strength",
+    }
+)
+
+#: Report types that record cells, not synapses
+SKIP_COMPATIBLE_REPORTS = frozenset(
+    {
+        libsonata.SimulationConfig.Report.Type.compartment,
+        libsonata.SimulationConfig.Report.Type.compartment_set,
+        libsonata.SimulationConfig.Report.Type.summation,
+        libsonata.SimulationConfig.Report.Type.lfp,
+    }
+)
+
+
+def _synapse_mechanisms():
+    """The mechanisms that receive events from NetCons: synapses, whatever their name"""
+    selector = Nd.MechanismType(1)  # Point processes
+    name = Nd.ref("")
+    mechanisms = set()
+    for i in range(int(selector.count())):
+        selector.select(i)
+        selector.selected(name)
+        if selector.is_netcon_target(i):
+            mechanisms.add(name[0])
+    return mechanisms
+
+
+def _incompatible_override_fields(conn):
+    for field, value in vars(conn).items():
+        if field in SKIP_COMPATIBLE_OVERRIDE_FIELDS:
+            continue
+        if field == "spont_minis":
+            if value:
+                yield "spont_minis"
+        elif field == "modoverride":
+            if value not in SKIP_COMPATIBLE_SYNAPSES:
+                yield f"modoverride {value}"
+        elif value is not None:
+            yield field
+
+
+def reasons_to_keep_all_connections():
+    """Why the connections that no replay can activate must be created. Empty if they need not"""
+    reasons = [
+        f"projection {name} of type {projection.get('Type')}"
+        for name, projection in (SimConfig.projections or {}).items()
+        if projection.get("Type") not in SKIP_COMPATIBLE_PROJECTIONS
+    ]
+    reasons.extend(
+        f"input {stim.get('Name')} ({stim.get('Pattern')})"
+        for stim in SimConfig.stimuli
+        if stim.get("Pattern") not in SKIP_COMPATIBLE_INPUTS
+    )
+    for conn in SimConfig.connections:
+        reasons.extend(
+            f"connection override {getattr(conn, 'name', '')}: {field}"
+            for field in _incompatible_override_fields(conn)
+        )
+    synapse_mechanisms = None
+    for name, rep in SimConfig.reports.items():
+        if rep.type not in SKIP_COMPATIBLE_REPORTS:
+            reasons.append(f"report {name} of type {rep.type}")
+            continue
+        if synapse_mechanisms is None:
+            synapse_mechanisms = _synapse_mechanisms()
+        variables = (token.strip().split(".", 1)[0] for token in rep.variable_name.split(","))
+        if any(variable in synapse_mechanisms for variable in variables):
+            reasons.append(f"report {name} of a synapse variable")
+    return reasons
+
+
 class Node:
     """The Node class is the main entity for a distributed Neurodamus execution.
 
@@ -772,11 +890,27 @@ class Node:
                 logging.debug("Using connection manager: %s", conn_manager)
                 proj_source = ":".join([ppath, *pop_name])
                 conn_manager.open_edge_location(proj_source, projection, src_name=src_pop)
+                if self._can_skip_unreplayed_connections(ptype, conn_manager):
+                    conn_manager.skip_unreplayed_connections(SimConfig.stimuli)
                 conn_manager.create_connections(
                     source_t.name,
                     dest_t.name,
                     get_conn_stats=kw.get("get_conn_stats", SimConfig.dry_run),
                 )
+
+    def _can_skip_unreplayed_connections(self, ptype, conn_manager):
+        """Whether connections from a virtual source that no replay drives can be left out"""
+        if not (
+            ptype == ConnectionTypes.Synaptic
+            and conn_manager.current_population.virtual_source
+            and self._n_cycles == 1
+            and Feature.Replay in SimConfig.cli_options.restrict_features
+        ):
+            return False
+        reasons = reasons_to_keep_all_connections()
+        if reasons:
+            logging.info(" * Creating all the connections, needed by: %s", "; ".join(reasons))
+        return not reasons
 
     @mpi_no_errors
     @timeit(name="Enable Stimulus")
