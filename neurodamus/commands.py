@@ -125,7 +125,7 @@ def _pop_log_level(options):
     if log_level >= LogLevel.VERBOSE:
         from pprint import pprint
 
-        pprint(options)  # ruff: ignore[p-print]
+        pprint(options)  # ruff: ignore[pprint]
 
     return log_level
 

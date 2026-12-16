@@ -245,7 +245,7 @@ TimerManager = _TimerManager()  # singleton
 
 
 # Can be used as context manager or decorator
-class timeit(ContextDecorator):  # ruff: ignore[invalid-class-name]
+class timeit(ContextDecorator):  # ruff: ignore[non-camel-case-class-name]
     curr_path = []
 
     def __init__(self, name, verbose=True):

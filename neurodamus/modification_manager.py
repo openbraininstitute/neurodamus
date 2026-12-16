@@ -132,7 +132,7 @@ class ConfigureAllSectionsModification:
                 sec = sc.sec
                 if all(hasattr(sec, x) for x in config_attrs):  # if has all attributes
                     # unsafe but sanitized
-                    exec(config, {"__builtins__": None}, {"sec": sec})  # ruff: ignore[exec-builtin]
+                    exec(config, {"__builtins__": None}, {"sec": sec})  # ruff: ignore[exec]
                     napply += 1
 
         log_verbose(f"Applied to {napply} sections")
