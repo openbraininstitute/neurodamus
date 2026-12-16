@@ -3,6 +3,8 @@
 import logging
 from math import exp, isclose, log, sqrt
 
+import numpy as np
+
 from .random import RNG, gamma
 from neurodamus.core import NeuronWrapper as Nd
 from neurodamus.io.sonata_config import EField
@@ -399,6 +401,26 @@ class CurrentSource(SignalSource):
         )
 
 
+def _with_leading_zero(vec):
+    """A new Vector of a zero followed by the values of vec, filled in place"""
+    result = Nd.h.Vector(len(vec) + 1)
+    result.as_numpy()[1:] = vec.as_numpy()
+    return result
+
+
+def _to_resistance(conductance):
+    """Turns a conductance Vector [uS] into the resistance [MOhm] a clamp plays, in place.
+
+    Values out of (1e-9, 1e9), negative ones included, become 1e9 MOhm (no conductance),
+    in place of using a Reflected Ornstein-Uhlenbeck Process.
+    """
+    values = conductance.as_numpy()
+    valid = (values > 1e-9) & (values < 1e9)
+    np.divide(1.0, values, out=values, where=valid)
+    values[~valid] = 1e9
+    return conductance
+
+
 class ConductanceSource(SignalSource):
     def __init__(self, reversal=0.0, *, delay=0.0, rng=None, represents_physical_electrode=False):
         """Creates a new conductance source that injects a conductance by driving
@@ -438,14 +460,8 @@ class ConductanceSource(SignalSource):
             self.clamp.dur1 = time_vec[-1]
             self.clamp.amp1 = reversal
             # support delay with initial zero
-            self.time_vec = Nd.h.Vector(1, 0).append(time_vec)
-            self.stim_vec = Nd.h.Vector(1, 0).append(stim_vec)
-            # replace self.stim_vec with inverted and clamped signal
-            # rs is in MOhm, so conductance is in uS (micro Siemens)
-            # note we clip negative vals in place of using a Reflected Ornstein-Uhlenbeck Process
-            self.stim_vec = Nd.h.Vector(
-                [1 / x if x > 1e-9 and x < 1e9 else 1e9 for x in self.stim_vec]
-            )
+            self.time_vec = _with_leading_zero(time_vec)
+            self.stim_vec = _to_resistance(_with_leading_zero(stim_vec))
             self.stim_vec.play(self.clamp._ref_rs, self.time_vec, 1)
             # Clamps must be kept otherwise they are garbage-collected
             self._all_clamps = clamp_container
