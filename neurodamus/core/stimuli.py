@@ -182,8 +182,8 @@ class SignalSource:
 
     def add_shot_noise(  # ruff: ignore[too-many-locals]
         self,
-        tau_D,  # ruff: ignore[invalid-argument-name]
-        tau_R,  # ruff: ignore[invalid-argument-name]
+        tau_D,  # ruff: ignore[non-lowercase-parameter-name]
+        tau_R,  # ruff: ignore[non-lowercase-parameter-name]
         rate,
         amp_mean,
         amp_var,

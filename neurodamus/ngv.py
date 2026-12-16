@@ -87,7 +87,7 @@ class Astrocyte(BaseCell):
         parent_id: int,
         length: float,
         diameter: float,
-        R0pas: float,  # ruff: ignore[invalid-argument-name]
+        R0pas: float,  # ruff: ignore[non-lowercase-parameter-name]
     ) -> bool:
         """Initialize an endfoot NEURON section with custom geometry and mechanisms.
 
@@ -144,7 +144,7 @@ class Astrocyte(BaseCell):
             return self._cellref.endfeet
         return Nd.SectionList()
 
-    def add_endfeet(self, parent_ids, lengths, diameters, R0passes):  # ruff: ignore[invalid-argument-name]
+    def add_endfeet(self, parent_ids, lengths, diameters, R0passes):  # ruff: ignore[non-lowercase-parameter-name]
         assert len(parent_ids) == len(lengths) == len(diameters) == len(R0passes)
         self._cellref.execute_commands(
             [

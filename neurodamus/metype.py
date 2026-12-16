@@ -252,7 +252,7 @@ class METype(BaseCell):
             self._cellref.clear()  # cut cyclic reference
 
 
-class Cell_V6(METype):  # ruff: ignore[invalid-class-name]
+class Cell_V6(METype):  # ruff: ignore[non-camel-case-class-name]
     __slots__ = ("local_to_global_matrix", "segment_global_coords", "segment_local_coords")
 
     def __init__(self, gid, meinfo, circuit_conf):

@@ -42,7 +42,7 @@ def mpi_no_errors(f):
     return mpi_ok_wrapper
 
 
-class run_only_rank0:  # ruff: ignore[invalid-class-name]
+class run_only_rank0:  # ruff: ignore[non-camel-case-class-name]
     """Decorator that makes a given func to run only in rank 0.
 
     It will broadcast results IFF the user specifies return type notation.
