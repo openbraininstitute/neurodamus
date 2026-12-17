@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from . import synapse_models
 from .connection import Connection, ReplayMode
 from .core import MPI, NeuronWrapper as Nd, ProgressBarRank0 as ProgressBar, run_only_rank0
 from .core.configuration import ConfigurationError, GlobalConfig, SimConfig
@@ -266,7 +267,10 @@ class ConnectionManagerBase:
     def _open_synapse_file(self, synapse_file, pop_name):
         logging.debug("Opening Synapse file %s, population: %s", synapse_file, pop_name)
         return self.SynapseReader(
-            synapse_file, pop_name, extracellular_calcium=SimConfig.extracellular_calcium
+            synapse_file,
+            pop_name,
+            extracellular_calcium=SimConfig.extracellular_calcium,
+            models_dir=SimConfig.edge_models_dir(pop_name),
         )
 
     def _init_conn_population(self, src_pop_name):
@@ -908,11 +912,11 @@ class ConnectionManagerBase:
         src_target = conn_config.source
         dst_target = conn_config.destination
 
-        # Load eventual mod override helper
+        # Load eventual mod override helper, unless loaded with the synapses it creates
         if conn_config.modoverride is not None:
             logging.info("   => Overriding mod: %s", conn_config.modoverride)
             override_helper = conn_config.modoverride + "Helper"
-            Nd.load_hoc(override_helper)
+            synapse_models.load_override_helper(conn_config.modoverride)
             assert hasattr(Nd.h, override_helper), (
                 "ModOverride helper doesn't define hoc template: " + override_helper
             )

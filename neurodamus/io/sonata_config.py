@@ -123,6 +123,14 @@ class SonataConfig:
     def beta_features(self):
         return self._sim_conf.beta_features
 
+    def edge_models_dir(self, edge_pop_name):
+        """The models_dir of an edge population, holding its synapse helpers, or None"""
+        if edge_pop_name not in self._circuit_conf.edge_populations:
+            return None
+        properties = self._circuit_conf.edge_population_properties(edge_pop_name)
+        # libsonata <= 0.3.1 omits this attribute
+        return getattr(properties, "models_dir", None) or None
+
     @property
     def parsedRun(self):
         return RunConfig(

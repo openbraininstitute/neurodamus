@@ -36,7 +36,7 @@ EX::
 
 Alternatively, `json` can be chosen, at which point a `json` object is printed.
 
-If a SONATA `circuit_config.json` file exists, it can be examined, and if there are `mechanisms_dir`, they will also be included in the compilation.
+If a SONATA `circuit_config.json` file exists, it can be examined, and the `mechanisms_dir` of its node and edge populations will also be included in the compilation.
 
 .. code-block:: bash
 

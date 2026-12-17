@@ -437,6 +437,15 @@ def test__extract_mechanisms_dir(tmp_path):
     assert len(res) == 1
     assert str(res[0]).endswith("path/to/mechs")
 
+    # The mechanisms of the synapse models of an edge population are compiled too
+    js["networks"]["edges"][0]["populations"]["RingA__RingA__chemical"]["mechanisms_dir"] = (
+        "path/to/synapse_mechs"
+    )
+    with circuit_config.open("w") as fd:
+        json.dump(js, fd)
+    res = test_module._extract_mechanisms_dir(circuit_config)
+    assert {path.name for path in res} == {"mechs", "synapse_mechs"}
+
 
 def options(**kwargs):
     kwargs.setdefault("simulator", Simulator.neuron)
@@ -648,7 +657,6 @@ def test__touch_cache_entry(tmp_path):
     assert entry.stat().st_mtime > old_time
 
     test_module._touch_cache_entry(tmp_path / "missing")
-
 
 
 def test__build_mod_files_compiles_in_staging_then_publishes(tmp_path):

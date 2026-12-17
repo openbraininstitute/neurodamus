@@ -491,13 +491,17 @@ def _output_files(output_dir: Path, options: Options) -> dict[str, str]:
 
 
 def _extract_mechanisms_dir(circuit_config_path: Path) -> list[Path]:
-    """Get `mechanisms_dir` from SONATA config."""
+    """Get `mechanisms_dir` of the node and edge populations from SONATA config.
+
+    Edge populations may ship the mechanisms of their synapse models.
+    """
     cc = libsonata.CircuitConfig.from_file(circuit_config_path)
+    properties = [cc.node_population_properties(name) for name in cc.node_populations]
+    properties += [cc.edge_population_properties(name) for name in cc.edge_populations]
     paths = set()
-    for name in cc.node_populations:
-        properties = cc.node_population_properties(name)
+    for population_properties in properties:
         # libsonata < 0.1.37 omits this attribute.
-        if d := getattr(properties, "mechanisms_dir", None):
+        if d := getattr(population_properties, "mechanisms_dir", None):
             paths.add(Path(d).absolute())
     return list(paths)
 

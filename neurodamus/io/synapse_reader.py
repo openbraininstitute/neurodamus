@@ -7,7 +7,9 @@ import logging
 import libsonata
 import numpy as np
 
+from neurodamus import synapse_models
 from neurodamus.core import NeuronWrapper as Nd, ProgressBarRank0 as ProgressBar
+from neurodamus.core.configuration import ConfigurationError
 from neurodamus.utils.logging import log_verbose
 from neurodamus.utils.pyutils import gen_ranges
 
@@ -37,9 +39,14 @@ class SynapseParameters:
         "conductance_ratio": np.float64,
         "maskValue": np.float64,
         "location": np.float64,
+        "model_id": np.int32,
     }
 
-    _optional = {"u_hill_coefficient": 0.0, "conductance_ratio": -1.0}
+    _optional = {"u_hill_coefficient": 0.0, "conductance_ratio": -1.0, "model_id": -1}
+    """model_id: the synapse model the edge names in model_template, -1 for the default one"""
+
+    TM_FIELDS = frozenset({"U", "D", "F", "DTC", "nrrp"})
+    """Tsodyks-Markram fields, optional when every edge names a synapse model"""
     _reserved = {"maskValue": -1.0, "location": 0.5}
 
     @classmethod
@@ -185,36 +192,87 @@ class SonataReader:
         self._extra_fields = set()
         self._extra_scale_vars = []
 
+        # The synapse models the edges name in model_template, shipped in models_dir
+        self._models_dir = kw.get("models_dir")
+        self._model_ids = None  # model id of each @library/model_template entry
+        self._model_fields = set()  # attributes the helpers of the models read
+        self._model_scale_vars = []
+        self._missing_tm_attributes = []
+        self._read_model_library()
+
         # A cache which stores all the fields for each gid. E.g. {1: {"sgid": property_numpy}}
         self._data = {}
 
         # A cache for connection counts, used mostly in dry run
         self._counts = {}
 
+    def _read_model_library(self):
+        """Load the helpers of the synapse models the edges name in model_template.
+
+        The @library lists every model of the population, so their helpers, and the edge
+        attributes these read, are known before any synapse is read.
+        """
+        if "model_id" not in self.Parameters.all_fields():
+            return  # Not chemical synapses
+        population = self._population
+        if "model_template" not in population.attribute_names:
+            return
+        if "model_template" not in population.enumeration_names:
+            raise ConfigurationError(
+                f"Edge population {population.name}: model_template must be an "
+                "enumeration, with the model names in @library/model_template"
+            )
+
+        model_templates = population.enumeration_values("model_template")
+        model_ids = [
+            synapse_models.register_model(model_template, self._models_dir)
+            for model_template in model_templates
+        ]
+        self._model_ids = np.array(model_ids, dtype=np.int32)
+
+        for model_id in sorted({i for i in model_ids if i >= 0}):
+            name = synapse_models.model_name(model_id)
+            needed, scale_vars = synapse_models.helper_attributes(name + "Helper")
+            for attr in needed:
+                if attr in self.Parameters.all_fields():
+                    raise ConfigurationError(
+                        f"Synapse helper {name}Helper reads '{attr}', a standard parameter name"
+                    )
+                if not self._has_helper_attribute(attr):
+                    raise ConfigurationError(
+                        f"Edge population {population.name} has no {attr} in dynamics_params or /0,"
+                        f" which synapse model {name} reads"
+                    )
+            log_verbose("Synapse model %s reads: %s", name, needed)
+            self._model_fields.update(needed)
+            self._model_scale_vars.extend(v for v in scale_vars if v not in self._model_scale_vars)
+
+        self._missing_tm_attributes = sorted(
+            self.parameter_mapping[field]
+            for field in self.Parameters.TM_FIELDS
+            if self.parameter_mapping[field] not in population.attribute_names
+        )
+
     def configure_override(self, mod_override):
         """Read the parameters a mod override needs too, on top of those of earlier ones"""
         if not mod_override:
             return
 
-        override_helper = mod_override + "Helper"
-        Nd.load_hoc(override_helper)
-
-        # Read attribute names with format "attr1;attr2;attr3"
-        attr_names = getattr(Nd, override_helper + "_NeededAttributes", None)
-        if attr_names:
+        override_helper = synapse_models.load_helper(
+            mod_override, self._models_dir, from_simulator=True
+        )
+        needed, scale_vars = synapse_models.helper_attributes(override_helper)
+        if needed:
             log_verbose(
                 'Reading parameters "{}" for mod override: {}'.format(
-                    ", ".join(attr_names.split(";")), mod_override
+                    ", ".join(needed), mod_override
                 )
             )
-            self._extra_fields.update(attr_names.split(";"))
+            self._extra_fields.update(needed)
 
-        # Read attribute names with format "attr1;attr2;attr3"
-        attr_names = getattr(Nd, override_helper + "_UHillScaleVariables", None)
-        if attr_names:
-            self._extra_scale_vars.extend(
-                var for var in attr_names.split(";") if var not in self._extra_scale_vars
-            )
+        self._extra_scale_vars.extend(
+            var for var in scale_vars if var not in self._extra_scale_vars
+        )
 
     def clear_overrides(self):
         """Read no mod override parameters for the synapses read from now on"""
@@ -235,8 +293,17 @@ class SonataReader:
             ca_concentration = self._ca_concentration if self._uhill_property_avail else None
 
             syn_params = self.Parameters.make_synapse_parameters_array(
-                data, self._extra_fields, ca_concentration, self._extra_scale_vars
+                data,
+                self._extra_fields | self._model_fields,
+                ca_concentration,
+                self._extra_scale_vars + self._model_scale_vars,
             )
+            if self._missing_tm_attributes and np.any(syn_params.model_id < 0):
+                raise ConfigurationError(
+                    f"Edge population {self._population.name} lacks "
+                    f"{', '.join(self._missing_tm_attributes)}, which the default synapse "
+                    "models need: every edge must name a synapse model in model_template"
+                )
             self._syn_params[gid] = syn_params
         return syn_params
 
@@ -258,6 +325,20 @@ class SonataReader:
             population = next(iter(storage.population_names))
 
         return storage.open_population(population)
+
+    def _has_helper_attribute(self, name):
+        return (
+            name in self._population.dynamics_attribute_names
+            or name in self._population.attribute_names
+        )
+
+    def _read_helper_attribute(self, name, selection):
+        """An edge attribute a synapse helper reads: from /0/dynamics_params, else from /0"""
+        if name in self._population.dynamics_attribute_names:
+            return self._population.get_dynamics_attribute(name, selection)
+        if name in self._population.attribute_names:
+            return self._population.get_attribute(name, selection)
+        raise AttributeError(f"Missing attribute {name} in the SONATA edge file")
 
     def has_property(self, field_name):
         """Checks whether source data has the given additional field."""
@@ -338,12 +419,18 @@ class SonataReader:
         for name in sorted(self.SYNAPSE_INDEX_NAMES):
             _populate(name, needed_edge_ids.flatten())
 
-        # Generic synapse parameters
+        # Generic synapse parameters. The TM ones are optional when the edges name models
+        optional_tm = self.Parameters.TM_FIELDS if self._model_ids is not None else ()
         fields_load_sonata = self.Parameters.fields(
-            exclude=self.custom_parameters | compute_fields, with_translation=self.parameter_mapping
+            exclude=self.custom_parameters | compute_fields | {"model_id"},
+            with_translation=self.parameter_mapping,
         )
         for field, sonata_attr, is_optional in sorted(fields_load_sonata):
-            _populate(field, _read(sonata_attr, is_optional))
+            _populate(field, _read(sonata_attr, is_optional or field in optional_tm))
+
+        # The synapse model of each edge, and the attributes the models read
+        for field, data in self._read_model_data(needed_edge_ids).items():
+            _populate(field, data)
 
         if self.custom_parameters:
             if minimal_mode:
@@ -370,7 +457,17 @@ class SonataReader:
                 needed_gids = now_needed_gids
                 needed_edge_ids, lookup_gids = get_edge_and_lookup_gids(needed_gids)
             sonata_attr = self.parameter_mapping.get(field, field)
-            _populate(field, _read(sonata_attr))
+            _populate(field, self._read_helper_attribute(sonata_attr, needed_edge_ids))
+
+    def _read_model_data(self, edge_ids):
+        """The model ids of the edges and the attributes their helpers read"""
+        if self._model_ids is None:
+            return {}
+        library_index = self._population.get_enumeration("model_template", edge_ids)
+        data = {"model_id": self._model_ids[library_index]}
+        for field in sorted(self._model_fields):
+            data[field] = self._read_helper_attribute(field, edge_ids)
+        return data
 
     def _load_params_custom(self, _populate, _read):
         # Position of the synapse

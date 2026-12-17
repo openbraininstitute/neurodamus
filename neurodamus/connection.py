@@ -7,6 +7,7 @@ from enum import Enum
 
 import numpy as np
 
+from . import synapse_models
 from .core import NeuronWrapper as Nd
 from .core.configuration import ConfigurationError, GlobalConfig, SimConfig
 from .utils import compat
@@ -471,8 +472,8 @@ class Connection(ConnectionBase):
         passing the creation helper the synapse params.
 
         Created synapses are appended to the corresponding cell lists.
-        Third-party Synapse types are supported via the synapse-override
-        configuration.
+        The helper is, in order: the mod override of the connection, the synapse
+        model the edge names in model_template, the default model for the synapse type.
 
         Args:
             cell: The cell object
@@ -485,10 +486,14 @@ class Connection(ConnectionBase):
 
         """
         is_inh = params_obj["synType"] < 100
+        model_id = params_obj["model_id"] if "model_id" in params_obj.dtype.names else -1
         if self._mod_override is not None:
             self._mod_overrides.add(self._mod_override)
             override_helper = self._mod_override + "Helper"
             helper_cls = getattr(Nd.h, override_helper)
+            add_params = (self._src_pop_id, self._dst_pop_id)
+        elif model_id >= 0:
+            helper_cls = synapse_models.model_helper(model_id)
             add_params = (self._src_pop_id, self._dst_pop_id)
         else:
             self._init_synapse_model_helpers()
@@ -498,6 +503,8 @@ class Connection(ConnectionBase):
         # keep +1 to match legacy 1-based Neurodamus for reproducibility. Otherwise the
         # rng gets a different seed
         syn_helper = helper_cls(self.tgid + 1, params_obj, x, syn_id, base_seed, *add_params)
+        if syn_helper.synapse is None:
+            raise ConfigurationError(f"Synapse helper {helper_cls} created no synapse")
 
         # set the synapse conductance obtained from the synapse file
         # this variable is exclusively used for delay connections
@@ -505,8 +512,9 @@ class Connection(ConnectionBase):
             syn_helper.synapse.conductance = params_obj["weight"]
 
         # set the default value of synapse NMDA_ratio/GABAB_ratio from circuit
+        # Helpers of other models apply it themselves, if they have such a ratio
         conductance_ratio = float(params_obj["conductance_ratio"])
-        if conductance_ratio >= 0.0 and self._mod_override is None:
+        if conductance_ratio >= 0.0 and self._mod_override is None and model_id < 0:
             self._update_conductance_ratio(syn_helper.synapse, is_inh, conductance_ratio)
 
         cell.CellRef.synHelperList.append(syn_helper)
@@ -684,6 +692,10 @@ class SpontMinis(ArtificialStim):
 
     def create_on(self, conn, sec, position, syn_obj, syn_params, _base_seed, _rate_vec=None):
         """Inserts a SpontMini stim into the given synapse"""
+        if not hasattr(syn_obj, "synapseID"):
+            raise ConfigurationError(
+                f"Spontaneous minis need RANGE synapseID in synapse mechanism {syn_obj.hname()}"
+            )
         rate_vec = _rate_vec or self.rate_vec  # allow override (private API)
         if GlobalConfig.debug_conn in ([conn.tgid], [conn.sgid, conn.tgid]):
             log_all(

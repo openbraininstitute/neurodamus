@@ -258,6 +258,13 @@ class _SimConfig:
     cell_requirements = property(lambda self: self._cell_requirements)
 
     @classmethod
+    def edge_models_dir(cls, edge_pop_name):
+        """The models_dir of an edge population of the circuit, or None"""
+        if cls._config_parser is None or not edge_pop_name:
+            return None
+        return cls._config_parser.edge_models_dir(edge_pop_name)
+
+    @classmethod
     def init(cls, sim_config: libsonata.SimulationConfig, cli_options):
         """Initialize the simulation configuration.
 
