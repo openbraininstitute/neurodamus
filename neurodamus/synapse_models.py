@@ -6,6 +6,7 @@ A helper ``<Name>Helper`` is defined in ``<Name>Helper.hoc``. It comes either fr
 https://sonata-extension.readthedocs.io/en/latest/synapse_helpers.html
 """
 
+import re
 from pathlib import Path
 
 from .core import NeuronWrapper as Nd
@@ -15,8 +16,11 @@ MODEL_TEMPLATE_PREFIX = "hoc:"
 SIMULATOR_HELPERS = frozenset({"AMPANMDA", "GABAAB", "GluSynapse", "Exp2Syn"})
 """Names of the helpers the simulator ships. Circuit helpers can't reuse them."""
 
+# <Name>Helper is a HOC template name, so a valid <Name> can't hold a path out of models_dir
+_VALID_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _SIMULATOR = "the simulator's HOC_LIBRARY_PATH"
-_sources = {}  # helper name -> where it was loaded from
+
+_loaded = {}  # helper name -> (source, file contents; None for the simulator's helpers)
 _model_names = []  # model id -> helper name, for the models named in model_template
 
 
@@ -24,41 +28,48 @@ def load_helper(name, models_dir, *, from_simulator):
     """Load the helper ``<name>Helper``, once, and return its template name.
 
     It is looked up in ``models_dir``, then, if ``from_simulator``, among the simulator's
-    helpers. Template names are global in NEURON, so a name can be loaded from one place only.
+    helpers. Template names are global in NEURON: populations can ship the same helper
+    only in files with the same contents.
     """
+    if not _VALID_NAME.fullmatch(name):
+        raise ConfigurationError(
+            f"Invalid synapse model name '{name}': expected letters, digits and underscores"
+        )
     path = Path(models_dir, f"{name}Helper.hoc") if models_dir else None
     if path is not None and path.is_file():
         if name in SIMULATOR_HELPERS:
             raise ConfigurationError(
                 f"Synapse helper {path} uses the name of a simulator helper: {name}Helper"
             )
-        source = str(path.resolve())
+        source, contents = str(path), path.read_bytes()
     elif from_simulator:
-        source = _SIMULATOR
+        source, contents = _SIMULATOR, None
     else:
         raise ConfigurationError(
             f"Synapse model '{name}' has no helper: {name}Helper.hoc is not in the "
             f"models_dir of its edge population ({models_dir or 'not set'})"
         )
 
-    loaded_from = _sources.get(name)
-    if loaded_from is None:
-        if source == _SIMULATOR:
-            Nd.load_hoc(f"{name}Helper")
-        elif not Nd.h.load_file(source):
-            raise ConfigurationError(f"Can't load synapse helper {source}")
-        _sources[name] = source
-    elif loaded_from != source:
-        raise ConfigurationError(
-            f"Synapse helper {name}Helper is loaded from {loaded_from}, it can't be "
-            f"loaded from {source} too"
-        )
+    if name in _loaded:
+        loaded_source, loaded_contents = _loaded[name]
+        if contents != loaded_contents:
+            raise ConfigurationError(
+                f"Synapse helper {name}Helper is loaded from {loaded_source}, "
+                f"{source} defines it differently"
+            )
+        return f"{name}Helper"
+
+    if contents is None:
+        Nd.load_hoc(f"{name}Helper")
+    elif not Nd.h.load_file(source):
+        raise ConfigurationError(f"Can't load synapse helper {source}")
+    _loaded[name] = source, contents
     return f"{name}Helper"
 
 
 def load_override_helper(name):
     """Load the helper a modoverride names, unless loaded already, e.g. from a models_dir"""
-    if not hasattr(Nd.h, f"{name}Helper"):
+    if name not in _loaded:
         load_helper(name, None, from_simulator=True)
 
 

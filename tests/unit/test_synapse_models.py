@@ -227,11 +227,40 @@ def test_invalid_models(models_ringtest_dir, tmp_path, library, model_template, 
         _simulation(models_ringtest_dir, tmp_path)
 
 
-def test_a_helper_name_has_one_file(tmp_path):
-    for name in ("a", "b"):
-        (tmp_path / name).mkdir()
-        (tmp_path / name / "RingExp2Helper.hoc").write_text(RING_EXP2_HELPER)
-    synapse_models.load_helper("RingExp2", tmp_path / "a", from_simulator=False)
-    synapse_models.load_helper("RingExp2", tmp_path / "a", from_simulator=False)  # once
-    with pytest.raises(ConfigurationError, match=r"can.t be loaded from .*b/RingExp2Helper\.hoc"):
-        synapse_models.load_helper("RingExp2", tmp_path / "b", from_simulator=False)
+def _helper_dirs(tmp_path, *contents):
+    """A models_dir per contents, each with a RingExp2Helper.hoc of those contents"""
+    dirs = [tmp_path / f"models{i}" for i in range(len(contents))]
+    for models_dir, text in zip(dirs, contents, strict=True):
+        models_dir.mkdir()
+        (models_dir / "RingExp2Helper.hoc").write_text(text)
+    return dirs
+
+
+@pytest.mark.forked
+def test_populations_can_ship_copies_of_a_helper(tmp_path):
+    first, copy = _helper_dirs(tmp_path, RING_EXP2_HELPER, RING_EXP2_HELPER)
+    model_id = synapse_models.register_model("hoc:RingExp2", first)
+    assert synapse_models.register_model("hoc:RingExp2", copy) == model_id
+
+
+@pytest.mark.forked
+def test_a_helper_name_has_one_definition(tmp_path):
+    first, other = _helper_dirs(tmp_path, RING_EXP2_HELPER, RING_EXP2_HELPER + "// changed\n")
+    synapse_models.load_helper("RingExp2", first, from_simulator=False)
+    with pytest.raises(
+        ConfigurationError, match=r"models1/RingExp2Helper\.hoc defines it differently"
+    ):
+        synapse_models.load_helper("RingExp2", other, from_simulator=False)
+
+
+@pytest.mark.forked
+@pytest.mark.parametrize("name", ["../RingExp2", "sub/RingExp2", "Ring.Exp2", "1Ring", "Ring Exp2"])
+def test_model_names_cannot_leave_models_dir(tmp_path, name):
+    (models_dir,) = _helper_dirs(tmp_path, RING_EXP2_HELPER)
+    (models_dir / "sub").mkdir()
+    (models_dir / "sub" / "RingExp2Helper.hoc").write_text(RING_EXP2_HELPER)
+    (tmp_path / "RingExp2Helper.hoc").write_text(RING_EXP2_HELPER)  # outside models_dir
+    with pytest.raises(ConfigurationError, match="Invalid synapse model name"):
+        synapse_models.register_model(f"hoc:{name}", models_dir)
+    with pytest.raises(ConfigurationError, match="Invalid synapse model name"):
+        synapse_models.load_override_helper(name)
