@@ -408,19 +408,6 @@ def _with_leading_zero(vec):
     return result
 
 
-def _to_resistance(conductance):
-    """Turns a conductance Vector [uS] into the resistance [MOhm] a clamp plays, in place.
-
-    Values out of (1e-9, 1e9), negative ones included, become 1e9 MOhm (no conductance),
-    in place of using a Reflected Ornstein-Uhlenbeck Process.
-    """
-    values = conductance.as_numpy()
-    valid = (values > 1e-9) & (values < 1e9)
-    np.divide(1.0, values, out=values, where=valid)
-    values[~valid] = 1e9
-    return conductance
-
-
 class ConductanceSource(SignalSource):
     def __init__(self, reversal=0.0, *, delay=0.0, rng=None, represents_physical_electrode=False):
         """Creates a new conductance source that injects a conductance by driving
@@ -461,7 +448,13 @@ class ConductanceSource(SignalSource):
             self.clamp.amp1 = reversal
             # support delay with initial zero
             self.time_vec = _with_leading_zero(time_vec)
-            self.stim_vec = _to_resistance(_with_leading_zero(stim_vec))
+            self.stim_vec = _with_leading_zero(stim_vec)
+            # invert in place: rs [MOhm] = 1/g [uS], out-of-range values (negatives included)
+            # become 1e9 (no conductance) in place of using a Reflected Ornstein-Uhlenbeck Process
+            g = self.stim_vec.as_numpy()
+            valid = (g > 1e-9) & (g < 1e9)
+            np.divide(1.0, g, out=g, where=valid)
+            g[~valid] = 1e9
             self.stim_vec.play(self.clamp._ref_rs, self.time_vec, 1)
             # Clamps must be kept otherwise they are garbage-collected
             self._all_clamps = clamp_container
