@@ -2003,15 +2003,6 @@ class Neurodamus(Node):
                 " config was passed as a libsonata.SimulationConfig object (no file path)"
             )
 
-        # Save seclamp holding currents for gap junction user corrections
-        if (
-            gj_target_pop := SimConfig.beta_features.get("gapjunction_target_population")
-        ) and SimConfig.beta_features.get("procedure_type") == "find_holding_current":
-            gj_manager = self._circuits.get_edge_manager(
-                gj_target_pop, gj_target_pop, GapJunctionManager
-            )
-            gj_manager.save_seclamp()
-
         self.move_dumpcellstates_to_output_root()
 
         if cleanup:

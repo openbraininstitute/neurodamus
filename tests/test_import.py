@@ -20,7 +20,6 @@ import neurodamus.core.nodeset
 import neurodamus.core.random
 import neurodamus.core.stimuli
 import neurodamus.gap_junction
-import neurodamus.gap_junction_user_corrections
 import neurodamus.io.__init__
 import neurodamus.io.cell_readers
 import neurodamus.io.sonata_config

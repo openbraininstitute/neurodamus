@@ -1,16 +1,10 @@
 """Main module for handling and instantiating synaptical connections"""
 
-import logging
-import pickle  # ruff: ignore[suspicious-pickle-import]
-from pathlib import Path
-
 import numpy as np
 
 from .connection_manager import ConnectionManagerBase
-from .core import MPI, NeuronWrapper as Nd
-from .core.configuration import ConfigurationError, SimConfig
+from .core.configuration import ConfigurationError
 from .gap_junction_node_corrections import apply_node_corrections
-from .gap_junction_user_corrections import load_user_modifications
 from .io.sonata_config import ConnectionTypes
 from .io.synapse_reader import SonataReader, SynapseParameters
 
@@ -83,8 +77,6 @@ class GapJunctionManager(ConnectionManagerBase):
             cell_manager.circuit_target, src_cell_manager.population_name
         )
         self.holding_ic_per_gid = None
-        self.seclamp_per_gid = None
-        self.seclamp_current_per_gid_recorder = None
 
     def create_connections(self, *_, **_kw):
         """Gap Junctions dont use connection blocks, connect all belonging to target"""
@@ -95,30 +87,10 @@ class GapJunctionManager(ConnectionManagerBase):
 
     def finalize(self, *_, **_kw):
         super().finalize(conn_type="Gap-Junctions")
-        legacy_settings = {}
-        if (
-            gj_target_pop := SimConfig.beta_features.get("gapjunction_target_population")
-        ) and self.cell_manager.population_name == gj_target_pop:
-            legacy_settings = SimConfig.beta_features
-            logging.info("Load user modification on %s", self)
-            self.holding_ic_per_gid, self.seclamp_per_gid = load_user_modifications(self)
-            if self.seclamp_per_gid:
-                # Record seclamp currents for saving to a file at the end
-                self.seclamp_current_per_gid_recorder = {}
-                for gid, seclamp in self.seclamp_per_gid.items():
-                    self.seclamp_current_per_gid_recorder[gid] = Nd.h.Vector()
-                    self.seclamp_current_per_gid_recorder[gid].record(seclamp._ref_i)
-
         # Node corrections apply only to gap junctions of a population with itself
         src = self._src_cell_manager
         if not src.is_virtual and src.population_name == self.cell_manager.population_name:
-            node_holding_ic = apply_node_corrections(
-                self.cell_manager,
-                skip_g_pas=bool(legacy_settings.get("load_g_pas_file")),
-                # find_holding_current measures the holding current: don't inject it as well
-                skip_holding=bool(legacy_settings.get("manual_MEComboInfo_file"))
-                or legacy_settings.get("procedure_type") == "find_holding_current",
-            )
+            node_holding_ic = apply_node_corrections(self.cell_manager)
             if node_holding_ic:
                 self.holding_ic_per_gid = node_holding_ic
 
@@ -127,16 +99,3 @@ class GapJunctionManager(ConnectionManagerBase):
         for conn in reversed(conns):
             conn.finalize_gap_junctions()
         return len(conns)
-
-    def save_seclamp(self):
-        """Save seclamps to a file"""
-        if self.seclamp_current_per_gid_recorder:
-            logging.info("Save SEClamp currents for gap junction user corrections")
-            vals = {
-                gid: hoc_vec.as_numpy()
-                for gid, hoc_vec in self.seclamp_current_per_gid_recorder.items()
-            }
-            output_dir = Path(SimConfig.output_root) / "gap_junction_seclamps"
-            output_dir.mkdir(parents=True, exist_ok=True)
-            with open(output_dir / f"data_for_host_{MPI.rank}.p", "wb") as f:
-                pickle.dump(vals, f)
