@@ -1,7 +1,7 @@
 import pytest
 
 from neurodamus import Neurodamus
-from neurodamus.core.configuration import CellPermute, SimConfig
+from neurodamus.core.configuration import CellPermute
 from neurodamus.core.coreneuron_simulation_config import CoreSimulationConfig
 
 
@@ -15,8 +15,8 @@ from neurodamus.core.coreneuron_simulation_config import CoreSimulationConfig
     indirect=True,
 )
 def test_cli_cell_permute_simple_setting(create_tmp_simulation_config_file):
-    Neurodamus(create_tmp_simulation_config_file, cell_permute="node-adjacency", keep_build=True)
-    assert SimConfig.runtime.cell_permute == CellPermute.NODE_ADJACENCY
+    nd = Neurodamus(create_tmp_simulation_config_file, cell_permute="node-adjacency", keep_build=True)
+    assert nd.config.runtime.cell_permute == CellPermute.NODE_ADJACENCY
     sim_conf = CoreSimulationConfig.load("build/sim.conf")
     assert sim_conf.cell_permute == 1
 
@@ -30,7 +30,7 @@ def test_cli_cell_permute_simple_setting(create_tmp_simulation_config_file):
     indirect=True,
 )
 def test_cli_cell_permute_default(create_tmp_simulation_config_file):
-    Neurodamus(create_tmp_simulation_config_file, keep_build=True)
-    assert SimConfig.runtime.cell_permute == CellPermute.UNPERMUTED
+    nd = Neurodamus(create_tmp_simulation_config_file, keep_build=True)
+    assert nd.config.runtime.cell_permute == CellPermute.UNPERMUTED
     sim_conf = CoreSimulationConfig.load("build/sim.conf")
     assert sim_conf.cell_permute == 0

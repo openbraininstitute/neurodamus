@@ -9,7 +9,7 @@ import pytest
 from tests.conftest import RINGTEST_DIR
 
 from neurodamus.cell_distributor import CellDistributor, LoadBalance
-from neurodamus.core.configuration import ConfigurationError, LoadBalanceMode, SimConfig
+from neurodamus.core.configuration import ConfigurationError, LoadBalanceMode, RuntimeSettings, CliOptions
 from neurodamus.core.nodeset import SelectionNodeSet
 from neurodamus.io.population_config import (
     NodePopulationConfig,
@@ -46,16 +46,19 @@ class MockedTargetManager:
 
 
 @pytest.fixture
-def target_manager(monkeypatch):
+def target_manager():
     # These manager-only tests do not initialize a full simulation, but cell
     # finalization requires the canonical conditions rather than legacy defaults.
     config = libsonata.SimulationConfig.from_file(str(RINGTEST_DIR / "simulation_config.json"))
-    monkeypatch.setattr(SimConfig, "settings", load_simulation_config(config))
+    from types import SimpleNamespace
+    run = SimpleNamespace(settings=load_simulation_config(config), runtime=RuntimeSettings(), cli_options=CliOptions())
     nodes_t1 = SelectionNodeSet([0, 1, 2]).register_global("RingA")
     nodes_t2 = SelectionNodeSet([0]).register_global("RingA")
     t1 = NodesetTarget("All", [nodes_t1], [nodes_t1])
     t2 = NodesetTarget("VerySmall", [nodes_t2], [nodes_t2])
-    return MockedTargetManager(t1, t2)
+    manager = MockedTargetManager(t1, t2)
+    manager.config = run
+    return manager
 
 
 def test_loadbalance_mode():

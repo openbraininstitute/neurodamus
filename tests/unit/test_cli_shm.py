@@ -13,7 +13,6 @@ import pytest
 from tests.conftest import PLATFORM_SYSTEM
 
 from neurodamus import Neurodamus
-from neurodamus.core.coreneuron_configuration import CoreConfig
 
 is_linux = PLATFORM_SYSTEM == "Linux"
 # if $SHMDIR not avaible, create one for this test
@@ -32,22 +31,23 @@ if is_linux and "SHMDIR" not in os.environ:
     indirect=True,
 )
 def test_cli_enableshm(create_tmp_simulation_config_file, capsys):
-    Neurodamus(create_tmp_simulation_config_file, enable_shm=True).run()
+    n = Neurodamus(create_tmp_simulation_config_file, enable_shm=True)
+    n.run()
     captured = capsys.readouterr()
 
     shm_transfer_message_warning = "Unknown SHM directory for model file transfer in CoreNEURON."
     shm_transfer_message_enabled = "SHM file transfer mode for CoreNEURON enabled"
-    coredata_deletion_message = f"Deleting intermediate data in {CoreConfig.datadir}"
+    coredata_deletion_message = f"Deleting intermediate data in {n.core_config.datadir}"
 
     if is_linux:
         shmdir = Path(os.environ["SHMDIR"])
-        assert Path(CoreConfig.datadir).is_relative_to(shmdir)
+        assert Path(n.core_config.datadir).is_relative_to(shmdir)
         assert shm_transfer_message_enabled in captured.out
     else:
         assert shm_transfer_message_warning in captured.out
 
     assert coredata_deletion_message in captured.out
-    assert not Path(CoreConfig.datadir).exists()
+    assert not Path(n.core_config.datadir).exists()
 
 
 @pytest.mark.parametrize(

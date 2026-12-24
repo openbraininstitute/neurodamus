@@ -7,7 +7,7 @@
 import logging
 
 from .core import MPI, NeuronWrapper as Nd
-from .core.configuration import ConfigurationError, SimConfig
+from .core.configuration import ConfigurationError
 
 non_stochastic_mechs = [
     "NaTs2_t",
@@ -59,7 +59,7 @@ def load_user_modifications(gj_manager):  # ruff: ignore[complex-structure]
     the simulation config file.
     """
     node_manager = gj_manager.cell_manager
-    settings = SimConfig.settings.beta_features
+    settings = gj_manager.config.settings.beta_features
     gjc = settings.get("gjc")
 
     # deterministic_StochKv

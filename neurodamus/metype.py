@@ -8,7 +8,7 @@ import libsonata
 import numpy as np
 
 from .core import NeuronWrapper as Nd
-from .core.configuration import ConfigurationError, SimConfig
+from .core.configuration import ConfigurationError
 
 
 class SectionIdError(Exception):
@@ -58,7 +58,7 @@ class BaseCell:
     def re_init_rng(self, ion_seed):
         pass
 
-    def connect2target(self, target_pp=None):
+    def connect2target(self, target_pp=None, *, config=None):
         """Connects empty cell to target"""
         return Nd.NetCon(self._cellref, target_pp)
 
@@ -220,7 +220,7 @@ class METype(BaseCell):
     def setHypAmp(self, value):
         self._hypAmp_current = value
 
-    def connect2target(self, target_pp=None):
+    def connect2target(self, target_pp=None, *, config=None):
         """Connects MEtype cell to target
 
         Args:
@@ -229,14 +229,14 @@ class METype(BaseCell):
         Returns: NetCon obj
         """
         if (
-            SimConfig.settings.conditions.spike_location
+            config.settings.conditions.spike_location
             == libsonata.SimulationConfig.Conditions.SpikeLocation.soma
         ):
             sec, seg = self.CellRef.soma[0], self.CellRef.soma[0](1)
         else:
             sec, seg = self.CellRef.axon[1], self.CellRef.axon[1](0.5)
         netcon = Nd.NetCon(seg._ref_v, target_pp, sec=sec)
-        netcon.threshold = SimConfig.settings.run.spike_threshold
+        netcon.threshold = config.settings.run.spike_threshold
         return netcon
 
     def re_init_rng(self, ion_seed):
@@ -404,7 +404,7 @@ class PointCell:
     def getHypAmp(self):
         return self._hypAmp_current
 
-    def connect2target(self, target_pp=None):
+    def connect2target(self, target_pp=None, *, config=None):
         soma_sec = self.soma[0]
         return Nd.NetCon(soma_sec(1)._ref_v, target_pp, sec=soma_sec)
 
@@ -458,14 +458,7 @@ class METypeItem:
         self.inh_mini_frequency = float(inh_mini_frequency)
         self.add_params = add_params
         self.extra_attrs = {}
-        cli_opts = SimConfig.cli_options
-        self.local_to_global_matrix = (
-            self._make_coord_map_matrix(position, rotation, scale)
-            if SimConfig.settings is None
-            or cli_opts.enable_coord_mapping
-            or SimConfig.runtime.has_extracellular_stimulus
-            else False
-        )
+        self.local_to_global_matrix = self._make_coord_map_matrix(position, rotation, scale)
 
     @staticmethod
     def _make_coord_map_matrix(position, rotation, scale):
@@ -518,8 +511,7 @@ class METypeManager(dict):  # ruff: ignore[subclass-builtin]
         holding_currents=None,
         exc_mini_freqs=None,
         inh_mini_freqs=None,
-        positions=None,
-        rotations=None,
+        coordinates=None,
         add_params_list=None,
     ):
         """Loads METype information in bulk from Numpy arrays"""
@@ -528,8 +520,11 @@ class METypeManager(dict):  # ruff: ignore[subclass-builtin]
             hd_current = holding_currents[idx] if holding_currents is not None else 0.0
             exc_mini_freq = exc_mini_freqs[idx] if exc_mini_freqs is not None else 0.0
             inh_mini_freq = inh_mini_freqs[idx] if inh_mini_freqs is not None else 0.0
-            position = positions[idx] if positions is not None else None
-            rotation = rotations[idx] if rotations is not None else None
+            position = rotation = None
+            if coordinates is not None:
+                positions, rotations = coordinates
+                position = positions[idx]
+                rotation = rotations[idx] if rotations is not None else None
             mtype = mtypes[idx] if mtypes is not None else None
             add_params = add_params_list[idx] if add_params_list is not None else None
             self[int(gid)] = METypeItem(
@@ -545,6 +540,8 @@ class METypeManager(dict):  # ruff: ignore[subclass-builtin]
                 rotation=rotation,
                 add_params=add_params,
             )
+            if coordinates is None:
+                self[int(gid)].local_to_global_matrix = False
 
     @property
     def gids(self):

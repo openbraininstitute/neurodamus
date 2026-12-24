@@ -9,7 +9,6 @@ import pytest
 
 from ..conftest import RINGTEST_DIR
 from neurodamus import Neurodamus
-from neurodamus.core.coreneuron_configuration import CoreConfig
 
 SIM_DIR = Path(__file__).parent.parent.absolute() / "simulations"
 LFP_3ELEC_RINGA_FILE = str(RINGTEST_DIR / "lfp_3elec_ringA.h5")
@@ -108,7 +107,7 @@ def test_v5_sonata_lfp(test_weights_file, create_simulation_config_file_factory,
     t7_data = np.array([0.00029265403, -0.0009364929, 0.001548515, -0.004955248])
     node_ids = np.array([0, 4])
     result_ids, result_data = _read_sonata_lfp_file(
-        Path(CoreConfig.output_root) / "lfp.h5")["default"]
+        Path(nd.core_config.output_root) / "lfp.h5")["default"]
 
     npt.assert_allclose(result_data.data[3], t3_data)
     npt.assert_allclose(result_data.data[7], t7_data)
@@ -179,7 +178,7 @@ def test_ringcircuit_lfp(create_tmp_simulation_config_file):
     nd.run()
 
     # compare results with refs
-    lfp_data = _read_sonata_lfp_file(Path(CoreConfig.output_root) / "lfp_report.h5")
+    lfp_data = _read_sonata_lfp_file(Path(nd.core_config.output_root) / "lfp_report.h5")
     result_ids, result_data = lfp_data["RingA"]
 
     node_ids = np.array([0, 1, 2])
@@ -234,8 +233,8 @@ def test_ringcircuit_lfp_sum(create_tmp_simulation_config_file):
     nd = Neurodamus(create_tmp_simulation_config_file)
     nd.run()
 
-    by_cell = libsonata.ElementReportReader(Path(CoreConfig.output_root) / "lfp_by_cell.h5")
-    summed = libsonata.ElementReportReader(Path(CoreConfig.output_root) / "lfp_sum.h5")
+    by_cell = libsonata.ElementReportReader(Path(nd.core_config.output_root) / "lfp_by_cell.h5")
+    summed = libsonata.ElementReportReader(Path(nd.core_config.output_root) / "lfp_sum.h5")
     assert sorted(summed.get_population_names()) == ["RingA", "RingB"]
     for population, num_electrodes in (("RingA", 2), ("RingB", 3)):
         per_cell = by_cell[population].get()
@@ -279,7 +278,7 @@ def test_multi_lfp_report_single_A(create_tmp_simulation_config_file):
     nd = Neurodamus(create_tmp_simulation_config_file)
     nd.run()
 
-    lfp_data = _read_sonata_lfp_file(Path(CoreConfig.output_root) / "lfp_report_A.h5")
+    lfp_data = _read_sonata_lfp_file(Path(nd.core_config.output_root) / "lfp_report_A.h5")
     result_ids, result_data = lfp_data["RingA"]
 
     assert list(result_ids) == [0, 1, 2]
@@ -315,7 +314,7 @@ def test_multi_lfp_report_single_B(create_tmp_simulation_config_file):
     nd = Neurodamus(create_tmp_simulation_config_file)
     nd.run()
 
-    lfp_data = _read_sonata_lfp_file(Path(CoreConfig.output_root) / "lfp_report_B.h5")
+    lfp_data = _read_sonata_lfp_file(Path(nd.core_config.output_root) / "lfp_report_B.h5")
     result_ids, result_data = lfp_data["RingA"]
 
     assert list(result_ids) == [0]
@@ -360,13 +359,13 @@ def test_multi_lfp_report_combined(create_tmp_simulation_config_file):
     nd.run()
 
     # Report A: RingA gids 0,1,2 with 3 electrodes
-    lfp_A = _read_sonata_lfp_file(Path(CoreConfig.output_root) / "lfp_report_A.h5")
+    lfp_A = _read_sonata_lfp_file(Path(nd.core_config.output_root) / "lfp_report_A.h5")
     result_ids_A, result_data_A = lfp_A["RingA"]
     assert list(result_ids_A) == [0, 1, 2]
     assert result_data_A.data.shape[1] == 9  # 3 gids * 3 electrodes
 
     # Report B: RingA_Cell0 gid 0 with 2 electrodes
-    lfp_B = _read_sonata_lfp_file(Path(CoreConfig.output_root) / "lfp_report_B.h5")
+    lfp_B = _read_sonata_lfp_file(Path(nd.core_config.output_root) / "lfp_report_B.h5")
     result_ids_B, result_data_B = lfp_B["RingA"]
     assert list(result_ids_B) == [0]
     assert result_data_B.data.shape[1] == 2  # 1 gid * 2 electrodes

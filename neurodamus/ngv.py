@@ -163,7 +163,7 @@ class Astrocyte(BaseCell):
         # necessary for legacy compatibility with metabolism
         return [*self._gluts.values(), self.glut_soma]
 
-    def connect2target(self, target_pp=None):
+    def connect2target(self, target_pp=None, **_kwargs):
         return Nd.NetCon(self._cellref.soma[0](1)._ref_v, target_pp, sec=self._cellref.soma[0])
 
     @staticmethod

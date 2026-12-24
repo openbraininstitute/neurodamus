@@ -10,7 +10,6 @@ import pandas as pd
 from libsonata import EdgeStorage, ElementReportReader, SimulationConfig, SpikeReader
 
 from neurodamus.core import NeuronWrapper as Nd
-from neurodamus.core.configuration import SimConfig
 from neurodamus.io.sonata_config import EField
 from neurodamus.report import Report
 from neurodamus.report_parameters import create_report_parameters
@@ -168,7 +167,7 @@ def check_directory(dir_name: "Path | str"):
     assert any(dir_name.iterdir()), f"{dir_name} is empty"
 
 
-def check_netcons(ref_srcgid, nclist, edges, selection, **kwargs):
+def check_netcons(config, ref_srcgid, nclist, edges, selection, **kwargs):
     """
     Convenience function to validate all netcons in `nclist`
     by using the underlying `check_netcon` for each item.
@@ -177,10 +176,10 @@ def check_netcons(ref_srcgid, nclist, edges, selection, **kwargs):
     # if the list is empty, just check that
     assert nclist.count()
     for nc_id, nc in enumerate(nclist):
-        check_netcon(ref_srcgid, nc_id, nc, edges, selection, **kwargs)
+        check_netcon(config, ref_srcgid, nc_id, nc, edges, selection, **kwargs)
 
 
-def check_netcon(src_gid, nc_id, nc, edges, selection, **kwargs):
+def check_netcon(config, src_gid, nc_id, nc, edges, selection, **kwargs):
     """
     Validate the attributes of a single netcon against expected values.
 
@@ -217,8 +216,8 @@ def check_netcon(src_gid, nc_id, nc, edges, selection, **kwargs):
         kwargs.get("weight", 1.0) * edges.get_attribute("conductance", selection)[nc_id],
     )
     assert np.isclose(nc.delay, _get_attr("delay", kwargs, edges, selection, nc_id))
-    assert np.isclose(nc.threshold, kwargs.get("spike_threshold", SimConfig.settings.run.spike_threshold))
-    assert np.isclose(nc.x, kwargs.get("v_init", SimConfig.settings.conditions.v_init))
+    assert np.isclose(nc.threshold, kwargs.get("spike_threshold", config.settings.run.spike_threshold))
+    assert np.isclose(nc.x, kwargs.get("v_init", config.settings.conditions.v_init))
 
 
 def check_synapses(nclist, edges, selection, **kwargs):
@@ -293,16 +292,16 @@ def record_compartment_reports(target_manager: TargetManager, nd_t=0):  # noqa: 
     """
     ascii_recorders = {}
 
-    reports_conf = {name: conf for name, conf in SimConfig.settings.reports.items() if conf.enabled}
+    reports_conf = {name: conf for name, conf in target_manager.config.settings.reports.items() if conf.enabled}
 
     for rep_name, rep_conf in reports_conf.items():
         target_spec = TargetSpec(rep_conf.cells, None)
         target = target_manager.get_target(target_spec)
 
         rep_params = create_report_parameters(
-            sim_end=SimConfig.settings.run.tstop,
+            sim_end=target_manager.config.settings.run.tstop,
             nd_t=nd_t,
-            output_root=SimConfig.settings.run.output_root,
+            output_root=target_manager.config.settings.run.output_root,
             rep_name=rep_name,
             rep_conf=rep_conf,
             target=target,

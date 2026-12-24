@@ -27,7 +27,6 @@ from .core.configuration import (
     LoadBalanceMode,
     LogLevel,
     MemoryTracker,
-    SimConfig,
 )
 from .core.nodeset import SelectionNodeSet
 from .io import cell_readers
@@ -103,17 +102,17 @@ class CellManagerBase(_CellManager):
         load(circuit_conf, gidvec, stride=1, stride_offset=0)
     """
 
-    def __init__(self, circuit_conf, target_manager, _run_conf=None, **_kw):
+    def __init__(self, circuit_conf, target_manager, **_kw):
         """Initializes CellDistributor
 
         Args:
             circuit_conf: The "Circuit" config block
             target_parser: the target parser hoc object, to retrieve target cells' info
-            run_conf: Run configuration
 
         """
         self._circuit_conf = circuit_conf
         self._target_manager = target_manager
+        self.config = target_manager.config
         self._target_spec = TargetSpec(
             circuit_conf.target.nodeset_name, circuit_conf.target.population_name
         )
@@ -196,9 +195,9 @@ class CellManagerBase(_CellManager):
         ):
             log_verbose("Load balance object doesn't apply to '%s'", self._target_spec.population)
             load_balancer = None
-        if not load_balancer or SimConfig.cli_options.dry_run:
+        if not load_balancer or self.config.cli_options.dry_run:
             gidvec, me_infos, *cell_counts = self._load_nodes(loader_f)
-        elif load_balancer and SimConfig.runtime.loadbal_mode == LoadBalanceMode.Memory:
+        elif load_balancer and self.config.runtime.loadbal_mode == LoadBalanceMode.Memory:
             gidvec, me_infos, *cell_counts = self._load_nodes_balance_mem(
                 loader_f, load_balancer, cycle
             )
@@ -274,7 +273,7 @@ class CellManagerBase(_CellManager):
     @mpi_no_errors
     def _instantiate_cells(self, cell_type=None, **_opts):
         cell_type = cell_type or self.CellType
-        if SimConfig.cli_options.crash_test:
+        if self.config.cli_options.crash_test:
             cell_type = PointCell
 
         assert cell_type is not None, "Undefined cell_type in Manager"
@@ -309,7 +308,7 @@ class CellManagerBase(_CellManager):
         logging.info(
             " > Dry run on cells... (%d in Rank 0) based on %s memory",
             len(self._local_nodes),
-            SimConfig.runtime.memory_tracker.to_string(),
+            self.config.runtime.memory_tracker.to_string(),
         )
         cell_offset = self._local_nodes.offset
 
@@ -334,7 +333,7 @@ class CellManagerBase(_CellManager):
                 continue
 
             n_cells = len(cells[:MAX_CELLS])
-            if SimConfig.runtime.memory_tracker == MemoryTracker.HEAP:
+            if self.config.runtime.memory_tracker == MemoryTracker.HEAP:
                 import memray
 
                 tmp_file = Path(f".tmp_{metype}.bin")
@@ -368,7 +367,7 @@ class CellManagerBase(_CellManager):
 
         for final_gid, cell in self._gid2cell.items():
             cell.re_init_rng(self._ionchannel_seed)
-            nc = cell.connect2target(None)  # Netcon doesnt require being stored
+            nc = cell.connect2target(None, config=self.config)
             raw_gid = final_gid - self._local_nodes.offset
             if self._binfo:
                 gid_i = int(self._binfo.gids.indwhere("==", raw_gid))
@@ -444,7 +443,8 @@ class GlobalCellManager(_CellManager):
     any cell from its global gid
     """
 
-    def __init__(self):
+    def __init__(self, config):
+        self.config = config
         self._cell_managers = []
         self._pc = Nd.pc
 
@@ -530,11 +530,16 @@ class CellDistributor(CellManagerBase):
     def load_nodes(self, load_balancer=None, **kw):
         """Gets gids from target, splits and returns a GidSet with all metadata"""
         loader_opts = kw.pop("loader_opts", {}).copy()
-        all_cell_requirements = SimConfig.runtime.cell_requirements
+        all_cell_requirements = self.config.runtime.cell_requirements
         cell_requirements = all_cell_requirements.get(self._population_name)
         loader = cell_readers.load_sonata
         loader_opts["node_population"] = self._population_name  # mandatory in Sonata
         loader_opts["load_dynamic_props"] = cell_requirements
+        loader_opts["dry_run"] = self.config.cli_options.dry_run
+        loader_opts["enable_coord_mapping"] = (
+            self.config.cli_options.enable_coord_mapping
+            or self.config.runtime.has_extracellular_stimulus
+        )
         loader_opts["has_extra_data"] = self._sonata_with_extra_attrs
 
         log_verbose("Nodes Format: SONATA , Loader: %s", loader.__name__)
@@ -758,7 +763,7 @@ class LoadBalance:
             cell_distributor: the cell distributor object to which we can query
                 the cells to be load balanced
         """
-        mcomplex = MComplexLoadBalancer()  # init mcomplex before building circuit
+        mcomplex = MComplexLoadBalancer(cell_distributor.config.runtime.default_neuron_dt)
         try:
             yield
         finally:
@@ -923,7 +928,7 @@ class LoadBalance:
         return self._lb_dir / (self._cpu_assign_filename_tpl % (target_str, self.target_cpu_count))
 
     @staticmethod
-    def select_lb_mode(sim_config, run_conf, target):
+    def select_lb_mode(sim_config, target):
         """A method which selects the load balance mode according to run config"""
         # Check / set load balance mode
         lb_mode = sim_config.runtime.loadbal_mode
@@ -942,7 +947,7 @@ class LoadBalance:
                 lb_mode, reason = LoadBalanceMode.RoundRobin, "No target set, unknown cell count"
             else:
                 lb_mode, reason = LoadBalanceMode.auto_select(
-                    sim_config.use_neuron, target.gid_count(), run_conf.tstop
+                    sim_config.use_neuron, target.gid_count(), sim_config.settings.run.tstop
                 )
             logging.warning("Load Balance AUTO-SELECTED: %s. Reason: %s", lb_mode.name, reason)
 

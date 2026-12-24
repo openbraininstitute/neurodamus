@@ -8,7 +8,7 @@ import numpy as np
 
 from .connection_manager import ConnectionManagerBase
 from .core import MPI, NeuronWrapper as Nd
-from .core.configuration import ConfigurationError, SimConfig
+from .core.configuration import ConfigurationError
 from .gap_junction_node_corrections import apply_node_corrections
 from .gap_junction_user_corrections import load_user_modifications
 from .io.population_config import ConnectionTypes
@@ -97,9 +97,9 @@ class GapJunctionManager(ConnectionManagerBase):
         super().finalize(conn_type="Gap-Junctions")
         legacy_settings = {}
         if (
-            gj_target_pop := SimConfig.settings.beta_features.get("gapjunction_target_population")
+            gj_target_pop := self.config.settings.beta_features.get("gapjunction_target_population")
         ) and self.cell_manager.population_name == gj_target_pop:
-            legacy_settings = SimConfig.settings.beta_features
+            legacy_settings = self.config.settings.beta_features
             logging.info("Load user modification on %s", self)
             self.holding_ic_per_gid, self.seclamp_per_gid = load_user_modifications(self)
             if self.seclamp_per_gid:
@@ -136,7 +136,7 @@ class GapJunctionManager(ConnectionManagerBase):
                 gid: hoc_vec.as_numpy()
                 for gid, hoc_vec in self.seclamp_current_per_gid_recorder.items()
             }
-            output_dir = Path(SimConfig.settings.run.output_root) / "gap_junction_seclamps"
+            output_dir = Path(self.config.settings.run.output_root) / "gap_junction_seclamps"
             output_dir.mkdir(parents=True, exist_ok=True)
             with open(output_dir / f"data_for_host_{MPI.rank}.p", "wb") as f:
                 pickle.dump(vals, f)

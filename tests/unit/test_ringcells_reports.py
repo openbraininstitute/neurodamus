@@ -9,8 +9,6 @@ from tests.utils import read_ascii_report, record_compartment_reports, write_asc
 
 from neurodamus import Neurodamus
 from neurodamus.core import NeuronWrapper as Nd
-from neurodamus.core.configuration import SimConfig
-from neurodamus.core.coreneuron_configuration import CoreConfig
 from neurodamus.node import Node
 from neurodamus.utils.pyutils import CumulativeError
 
@@ -312,10 +310,10 @@ def test_neuron_compartment_ASCIIReport(create_tmp_simulation_config_file):
     n.run()
 
     # Write ASCII reports
-    write_ascii_reports(ascii_recorders, n._run_conf.output_root)
+    write_ascii_reports(ascii_recorders, n.config.settings.run.output_root)
 
     # Read ASCII reports
-    soma_report = Path(n._run_conf.output_root) / ("soma_v.txt")
+    soma_report = Path(n.config.settings.run.output_root) / ("soma_v.txt")
     assert soma_report.exists()
     data = read_ascii_report(soma_report)
     assert len(data) == 2500  # 500 time steps * 5 soma sections
@@ -324,7 +322,7 @@ def test_neuron_compartment_ASCIIReport(create_tmp_simulation_config_file):
     peaks_pos = find_peaks(cell_voltage_vec, prominence=1)[0]
     np.testing.assert_allclose(peaks_pos, [92, 291])
 
-    compartment_i_report = Path(n._run_conf.output_root) / ("compartment_i.txt")
+    compartment_i_report = Path(n.config.settings.run.output_root) / ("compartment_i.txt")
     assert compartment_i_report.exists()
     data = read_ascii_report(compartment_i_report)
     assert len(data) == 1025  # 45 time steps * 5*5 compartments
@@ -333,7 +331,7 @@ def test_neuron_compartment_ASCIIReport(create_tmp_simulation_config_file):
     peaks_pos = find_peaks(cell_current_vec, prominence=0.05)[0]
     np.testing.assert_allclose(peaks_pos, [9, 29, 50, 70, 110, 132, 152, 173, 193])
 
-    compartment_pas_report = Path(n._run_conf.output_root) / ("compartment_pas.txt")
+    compartment_pas_report = Path(n.config.settings.run.output_root) / ("compartment_pas.txt")
     assert compartment_pas_report.exists()
     data = read_ascii_report(compartment_pas_report)
     assert len(data) == 1025  # 45 time steps * 5*5 compartments
@@ -393,8 +391,8 @@ def test_enable_summation_report(create_tmp_simulation_config_file):
     assert len(n.reports) == 1
     assert n.reports[0].variables == [("i_membrane_", "i"), ("IClamp", "i")]
 
-    if SimConfig.use_coreneuron:
-        assert Path(CoreConfig.report_config_file_save).exists()
+    if n.config.use_coreneuron:
+        assert Path(n.core_config.report_config_file_save).exists()
 
 
 @pytest.mark.parametrize(
@@ -446,4 +444,4 @@ def test_enable_coreneuron_report(create_tmp_simulation_config_file):
     """
     n = Neurodamus(create_tmp_simulation_config_file)
     assert len(n.reports) == 1
-    assert Path(CoreConfig.report_config_file_save).exists()
+    assert Path(n.core_config.report_config_file_save).exists()

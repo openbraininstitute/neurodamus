@@ -111,7 +111,7 @@ def test_connection_override_parameters(create_tmp_simulation_config_file, expec
     connections = Nd.cvode.netconlist(nd._pc.gid2cell(source), nd._pc.gid2cell(target), "")
     assert len(connections)
     for index, connection in enumerate(connections):
-        utils.check_netcon(source, index, connection, edges, selection,
+        utils.check_netcon(nd.config, source, index, connection, edges, selection,
                            **{k: v for k, v in expected.items() if k != "depression_time"})
         utils.check_synapse(connection.syn(), edges, selection,
                             **{k: v for k, v in expected.items() if k == "depression_time"})

@@ -7,14 +7,13 @@ from .core import (
     EngineBase,
     NeuronWrapper as Nd,
 )
-from .core.configuration import SimConfig
 from .io.population_config import ConnectionTypes
 from .io.synapse_reader import SonataReader, SynapseParameters
 from .metype import Cell_V6
 
 
 class AllenPointCell(Cell_V6):
-    def connect2target(self, target_pp=None):
+    def connect2target(self, target_pp=None, **_kwargs):
         """Connects MEtype cell to target
 
         Args:
@@ -65,7 +64,7 @@ class PointConnection(Connection):
         self._synapse_params = synapses_params
         assert n_synapses <= 1, "Allen PointConnection supports max. one synapse per connection"
 
-    def finalize(self, cell, _base_seed, attach_src_cell=True, **_kw):
+    def finalize(self, cell, _base_seed, attach_src_cell=True, *, config, **_kw):
         """Create netcons for point neuron connections
 
         Args:
@@ -80,7 +79,7 @@ class PointConnection(Connection):
                 nc = Nd.pc.gid_connect(self.sgid, cell.CellRef.pointcell)
                 nc.delay = self.syndelay_override or syn_params.delay
                 nc.weight[0] = syn_params.weight * self.weight_factor
-                nc.threshold = SimConfig.settings.run.spike_threshold
+                nc.threshold = config.settings.run.spike_threshold
                 self._netcons.append(nc)
             if self._replay is not None and self._replay.has_data():
                 vecstim = Nd.VecStim()

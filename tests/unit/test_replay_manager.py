@@ -10,7 +10,7 @@ from tests.conftest import RINGTEST_DIR
 
 from neurodamus import Neurodamus
 from neurodamus.connection import NetConType
-from neurodamus.core.configuration import ConfigurationError, Feature, SimConfig
+from neurodamus.core.configuration import ConfigurationError, Feature, SimulationConfig
 from neurodamus.replay import MissingSpikesPopulationError, SpikeManager
 from neurodamus.core import NeuronWrapper as Nd
 
@@ -135,10 +135,10 @@ def test_error_replay_format():
 ], indirect=True)
 @pytest.mark.forked
 def test_sonata_parse_synapse_replay_input(create_tmp_simulation_config):
-    SimConfig.init(create_tmp_simulation_config, {})
+    config = SimulationConfig(create_tmp_simulation_config, {})
 
-    assert len(SimConfig.settings.stimuli) == 1
-    spikes_replay = SimConfig.settings.stimuli[0]
+    assert len(config.settings.stimuli) == 1
+    spikes_replay = config.settings.stimuli[0]
     assert spikes_replay["Target"] == "RingB"
     assert spikes_replay["Mode"] == "Current"
     assert spikes_replay["Pattern"] == "SynapseReplay"

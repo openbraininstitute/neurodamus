@@ -132,7 +132,6 @@ def test_neurodamus_with_neuron_and_coreneuron(create_tmp_simulation_config_file
 def test_empty_rank_with_coreneuron(create_tmp_simulation_config_file, mpi_ranks):
     """Test CoreNeuron with empty rank."""
     from neurodamus import Neurodamus
-    from neurodamus.core.coreneuron_configuration import CoreConfig
     n = Neurodamus(create_tmp_simulation_config_file, disable_reports=True, keep_build=True)
     local_gids_ref = [[1], []]
     local_gids = n.circuits.get_node_manager("RingA").local_nodes.gids(raw_gids=False)
@@ -149,7 +148,7 @@ def test_empty_rank_with_coreneuron(create_tmp_simulation_config_file, mpi_ranks
     
     # The name of the files depend on the gids and the rank. It is decided when the
     # pop is added
-    assert (Path(CoreConfig.datadir) / "1_1.dat").exists()
+    assert (Path(n.core_config.datadir) / "1_1.dat").exists()
     # This pop is there just to ensure that all ranks have at least 1 gid. It is
     # decided in _coreneuron_ensure_all_ranks_have_gids 
-    assert (Path(CoreConfig.datadir) / "2002_1.dat").exists()
+    assert (Path(n.core_config.datadir) / "2002_1.dat").exists()

@@ -5,7 +5,6 @@ import numpy.testing as npt
 import pytest
 
 from neurodamus import Neurodamus
-from neurodamus.core.configuration import SimConfig
 from neurodamus.replay import SpikeManager
 
 SIM_DIR = Path(__file__).parent.parent.absolute() / "simulations" / "neuromodulation"
@@ -28,8 +27,8 @@ def test_neuromodulation_sims(create_tmp_simulation_config_file):
     nd = Neurodamus(config_file, disable_reports=True)
     nd.run()
 
-    if SimConfig.use_coreneuron:
-        spike_dat = Path(nd._run_conf.output_root) / nd._run_conf.spikes_file
+    if nd.config.use_coreneuron:
+        spike_dat = Path(nd.config.settings.run.output_root) / nd.config.settings.run.spikes_file
         obtained_timestamps, obtained_spike_gids = SpikeManager._read_spikes_sonata(spike_dat, "All")
     else:
         obtained_timestamps = nd._spike_vecs[0][0].as_numpy()

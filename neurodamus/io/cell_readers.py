@@ -8,7 +8,6 @@ import libsonata
 import numpy as np
 
 from neurodamus.core import NeuronWrapper as Nd, run_only_rank0
-from neurodamus.core.configuration import SimConfig
 from neurodamus.metype import METypeManager
 from neurodamus.utils.logging import log_verbose
 
@@ -79,6 +78,8 @@ def load_sonata(  # ruff: ignore[complex-structure, too-many-statements]
     has_extra_data=False,
     dry_run_stats=None,
     load_mode=None,
+    dry_run=False,
+    enable_coord_mapping=True,
 ):
     """A reader supporting additional dynamic properties from Sonata files."""
     import libsonata
@@ -117,7 +118,7 @@ def load_sonata(  # ruff: ignore[complex-structure, too-many-statements]
         return gidvec, meinfos, total_cells
 
     def load_nodes_base_info():
-        if SimConfig.cli_options.dry_run or load_mode == "load_nodes_metype":
+        if dry_run or load_mode == "load_nodes_metype":
             return load_base_info_dry_run()
 
         meinfos = METypeManager()
@@ -155,14 +156,10 @@ def load_sonata(  # ruff: ignore[complex-structure, too-many-statements]
         else:
             threshold_currents = None
             holding_currents = None
-        positions = np.array(
-            [
-                node_pop.get_attribute("x", node_sel),
-                node_pop.get_attribute("y", node_sel),
-                node_pop.get_attribute("z", node_sel),
-            ]
-        ).T
-        rotations = _get_rotations(node_pop, node_sel)
+        coordinates = None
+        if enable_coord_mapping:
+            positions = np.array([node_pop.get_attribute(axis, node_sel) for axis in "xyz"]).T
+            coordinates = positions, _get_rotations(node_pop, node_sel)
 
         # For Sonata and new emodel hoc template, we need additional attributes for building metype
         # TODO: validate it's really the emodel_templates var we should pass here, or etype
@@ -182,8 +179,7 @@ def load_sonata(  # ruff: ignore[complex-structure, too-many-statements]
             holding_currents,
             exc_mini_freqs,
             inh_mini_freqs,
-            positions,
-            rotations,
+            coordinates,
             add_params_list,
         )
         return gidvec, meinfos, total_cells
@@ -206,7 +202,7 @@ def load_sonata(  # ruff: ignore[complex-structure, too-many-statements]
     # All good. Lets start reading!
     gidvec, meinfos, fullsize = load_nodes_base_info()
 
-    if SimConfig.cli_options.dry_run:
+    if dry_run:
         # TODO this is not tested!
         load_nodes = np.fromiter(meinfos.keys(), dtype="uint32")
         node_sel = libsonata.Selection(load_nodes)

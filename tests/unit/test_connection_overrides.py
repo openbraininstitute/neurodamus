@@ -95,7 +95,7 @@ def test_synapse_change_simple_parameters(create_tmp_simulation_config_file):
                 # when `conductance` is 1.0. The behavior cannot be fully
                 # tested in that case.
                 assert not np.isclose(edges.get_attribute("conductance", selection)[nc_id], 1.0)
-            utils.check_netcon(src_gid, nc_id, nc, edges, selection, **kwargs)
+            utils.check_netcon(nd.config, src_gid, nc_id, nc, edges, selection, **kwargs)
             utils.check_synapse(nc.syn(), edges, selection, **kwargs)
 
     nd.solve(3.0)
@@ -111,7 +111,7 @@ def test_synapse_change_simple_parameters(create_tmp_simulation_config_file):
         for nc_id, nc in enumerate(nclist):
             # voltage changed from v_init, everything else (i.e. facilitation_time)
             # should be ignored
-            utils.check_netcon(src_gid, nc_id, nc, edges, selection,
+            utils.check_netcon(nd.config, src_gid, nc_id, nc, edges, selection,
                                v_init=src_cell.soma[0](0.5).v, **kwargs)
 
 
@@ -188,7 +188,7 @@ def test_synapse_modoverride(create_tmp_simulation_config_file):
         assert len(nclist)
         kwargs = overrides.get((src_pop, tgt_pop), {})
         for nc_id, nc in enumerate(nclist):
-            utils.check_netcon(src_gid, nc_id, nc, edges, selection, **kwargs)
+            utils.check_netcon(nd.config, src_gid, nc_id, nc, edges, selection, **kwargs)
             utils.check_synapse(nc.syn(), edges, selection, **kwargs)
 
 
@@ -579,7 +579,7 @@ def _check_edges(nd, weights=None, missing=(), after_run=False, **kwargs):
             continue
         if after_run:
             kwargs["v_init"] = nd._pc.gid2cell(src_gid).soma[0](0.5).v
-        utils.check_netcons(src_gid, nclist, edges, selection,
+        utils.check_netcons(nd.config, src_gid, nclist, edges, selection,
                             weight=weights.get(edge, 1), **kwargs)
 
 
@@ -767,7 +767,7 @@ def test_an_override_changes_only_the_fields_it_sets(
     if attribute == "syndelay_override":
         for edge in RING_A:
             src_gid, nclist, edges, selection = _netcons(nd, *edge)
-            utils.check_netcons(src_gid, nclist, edges, selection, delay=value)
+            utils.check_netcons(nd.config, src_gid, nclist, edges, selection, delay=value)
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [
