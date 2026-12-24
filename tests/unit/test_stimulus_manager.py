@@ -1,5 +1,7 @@
 """Unit tests for StimulusManager to handle various stimulus types"""
+import json
 import logging
+from types import SimpleNamespace
 
 import libsonata
 import numpy as np
@@ -20,6 +22,25 @@ target_name = "RingA"
 target_onecell = "RingA:oneCell"
 
 
+def _input(params, node_set):
+    config = {
+        "run": {"random_seed": 1, "dt": 0.1, "tstop": 50},
+        "inputs": {"test": {"node_set": node_set, **params}},
+    }
+    return libsonata.SimulationConfig(json.dumps(config), str(RINGTEST_DIR)).input("test")
+
+
+def _invalid_input(params):
+    """Exercise handler errors for combinations the SONATA parser may reject first."""
+    values = dict(compartment_set=None, dt=0.25, reversal=0.0, random_seed=None,
+                  relative_skew=0.5, mean=None)
+    values.update(params)
+    values["module"] = smng.Module.__members__[params["module"]]
+    if "input_type" in params:
+        values["input_type"] = smng.InputType.__members__[params["input_type"]]
+    return SimpleNamespace(**values)
+
+
 @pytest.fixture
 def ringtest_stimulus_manager():
     n = Node(str(RINGTEST_DIR / "simulation_config.json"))
@@ -36,14 +57,14 @@ def test_linear(ringtest_stimulus_manager):
     """Linear Stimulus"""
 
     stim_info = {
-        "Pattern": "Linear",
-        "Mode": "Current",
-        "AmpStart": 1.0,
-        "AmpEnd": 10.0,
-        "Duration": 20,
-        "Delay": 5,
+        "module": "linear",
+        "input_type": "current_clamp",
+        "amp_start": 1.0,
+        "amp_end": 10.0,
+        "duration": 20,
+        "delay": 5,
     }
-    ringtest_stimulus_manager.interpret(target_name, stim_info)
+    ringtest_stimulus_manager.interpret(target_name, _input(stim_info, target_name))
     assert len(ringtest_stimulus_manager._stimulus) == 1
     stimulus = ringtest_stimulus_manager._stimulus[0]
     assert isinstance(stimulus, smng.Linear)
@@ -60,14 +81,14 @@ def test_reletive_linear(ringtest_stimulus_manager):
 
     target_name = "RingA"
     stim_info = {
-        "Pattern": "RelativeLinear",
-        "Mode": "Current",
-        "PercentStart": 10,
-        "PercentEnd": 10.0,
-        "Duration": 10,
-        "Delay": 0,
+        "module": "relative_linear",
+        "input_type": "current_clamp",
+        "percent_start": 10,
+        "percent_end": 10.0,
+        "duration": 10,
+        "delay": 0,
     }
-    ringtest_stimulus_manager.interpret(target_name, stim_info)
+    ringtest_stimulus_manager.interpret(target_name, _input(stim_info, target_name))
     assert len(ringtest_stimulus_manager._stimulus) == 1
     stimulus = ringtest_stimulus_manager._stimulus[0]
     assert isinstance(stimulus, smng.RelativeLinear)
@@ -84,16 +105,16 @@ def test_pulse(ringtest_stimulus_manager):
     """Pulse Stimulus"""
 
     stim_info = {
-        "Pattern": "Pulse",
-        "Mode": "Current",
-        "AmpStart": 10,
-        "Frequency": 50.0,
-        "Width": 1,
-        "Duration": 50,
-        "Delay": 5,
-        "RepresentsPhysicalElectrode": True,
+        "module": "pulse",
+        "input_type": "current_clamp",
+        "amp_start": 10,
+        "frequency": 50.0,
+        "width": 1,
+        "duration": 50,
+        "delay": 5,
+        "represents_physical_electrode": True,
     }
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     assert len(ringtest_stimulus_manager._stimulus) == 1
     stimulus = ringtest_stimulus_manager._stimulus[0]
     assert isinstance(stimulus, smng.Pulse)
@@ -115,16 +136,16 @@ def test_sinusoidal(ringtest_stimulus_manager):
     """Sinusoidal Stimulus"""
 
     stim_info = {
-        "Pattern": "Sinusoidal",
-        "Mode": "Current",
-        "AmpStart": 1,
-        "Frequency": 10000,
-        "Duration": 0.1,
-        "Delay": 0,
-        "Dt": 0.025,
-        "RepresentsPhysicalElectrode": True,
+        "module": "sinusoidal",
+        "input_type": "current_clamp",
+        "amp_start": 1,
+        "frequency": 10000,
+        "duration": 0.1,
+        "delay": 0,
+        "dt": 0.025,
+        "represents_physical_electrode": True,
     }
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[0]
     assert isinstance(stimulus, smng.Sinusoidal)
     assert len(stimulus.stimList) == 1
@@ -138,13 +159,13 @@ def test_subthreshold(ringtest_stimulus_manager):
     """SubThreshold Stimulus"""
 
     stim_info = {
-        "Pattern": "SubThreshold",
-        "Mode": "Current",
-        "PercentLess": 10,
-        "Duration": 10,
-        "Delay": 0,
+        "module": "subthreshold",
+        "input_type": "current_clamp",
+        "percent_less": 10,
+        "duration": 10,
+        "delay": 0,
     }
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[0]
     assert isinstance(stimulus, smng.SubThreshold)
     assert np.isclose(stimulus.amp_start, 59.4)
@@ -159,12 +180,12 @@ def test_hyperpolarizing(ringtest_stimulus_manager):
     """Hyperpolarizing Stimulus"""
 
     stim_info = {
-        "Pattern": "Hyperpolarizing",
-        "Mode": "Current",
-        "Duration": 10,
-        "Delay": 0,
+        "module": "hyperpolarizing",
+        "input_type": "current_clamp",
+        "duration": 10,
+        "delay": 0,
     }
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[0]
     assert isinstance(stimulus, smng.Hyperpolarizing)
     assert np.isclose(stimulus.amp_start, 88)
@@ -356,14 +377,14 @@ def test_noise(ringtest_stimulus_manager):
 
     # Mean
     stim_info1 = {
-        "Pattern": "Noise",
-        "Mode": "Current",
-        "Mean": 5.0,
-        "Variance": 0.1,
-        "Duration": 5,
-        "Delay": 1,
+        "module": "noise",
+        "input_type": "current_clamp",
+        "mean": 5.0,
+        "variance": 0.1,
+        "duration": 5,
+        "delay": 1,
     }
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info1)
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info1, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[0]
     assert isinstance(stimulus, smng.Noise)
     assert np.isclose(stimulus.mean, 5)
@@ -396,14 +417,14 @@ def test_noise(ringtest_stimulus_manager):
 
     # MeanPercent
     stim_info2 = {
-        "Pattern": "Noise",
-        "Mode": "Current",
-        "MeanPercent": 10,
-        "Variance": 0.1,
-        "Duration": 5,
-        "Delay": 1,
+        "module": "noise",
+        "input_type": "current_clamp",
+        "mean_percent": 10,
+        "variance": 0.1,
+        "duration": 5,
+        "delay": 1,
     }
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info2)
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info2, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[1]
     assert isinstance(stimulus, smng.Noise)
     assert np.isclose(stimulus.mean, 6.6)
@@ -438,18 +459,18 @@ def test_shot_noise(ringtest_stimulus_manager):
 
     # Current Mode
     stim_info = {
-        "Pattern": "ShotNoise",
-        "Mode": "Current",
-        "Duration": 4,
-        "Delay": 1,
-        "Dt": 0.5,
-        "RiseTime": 0.1,
-        "DecayTime": 0.5,
-        "AmpMean": 20,
-        "AmpVar": 10,
-        "Rate": 1000,
+        "module": "shot_noise",
+        "input_type": "current_clamp",
+        "duration": 4,
+        "delay": 1,
+        "dt": 0.5,
+        "rise_time": 0.1,
+        "decay_time": 0.5,
+        "amp_mean": 20,
+        "amp_var": 10,
+        "rate": 1000,
     }
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[0]
     assert isinstance(stimulus, smng.ShotNoise)
     assert np.isclose(stimulus.amp_mean, 20)
@@ -466,9 +487,9 @@ def test_shot_noise(ringtest_stimulus_manager):
     npt.assert_allclose(signal_source.time_vec, [0, 1, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5])
 
     # Conductance Mode
-    stim_info["Mode"] = "Conductance"
-    stim_info["Seed"] = 1234
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    stim_info["input_type"] = "conductance"
+    stim_info["random_seed"] = 1234
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[1]
     assert np.isclose(stimulus.seed, 1234)
     signal_source = stimulus.stimList[0]
@@ -499,17 +520,17 @@ def test_relative_shot_noise(ringtest_stimulus_manager):
 
     # Current Mode
     stim_info = {
-        "Pattern": "RelativeShotNoise",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "RiseTime": 0.1,
-        "DecayTime": 0.5,
-        "MeanPercent": 20,
-        "SDPercent": 0.5,
-        "RelativeSkew": 0.1,
+        "module": "relative_shot_noise",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "rise_time": 0.1,
+        "decay_time": 0.5,
+        "mean_percent": 20,
+        "sd_percent": 0.5,
+        "relative_skew": 0.1,
     }
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[0]
     assert isinstance(stimulus, smng.RelativeShotNoise)
     assert np.isclose(stimulus.amp_mean, 0.011917)
@@ -538,14 +559,14 @@ def test_relative_shot_noise(ringtest_stimulus_manager):
     npt.assert_allclose(signal_source.time_vec, [0, 0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2])
 
     # Conductance Mode, cell must contain attribute input_resistance
-    stim_info["Mode"] = "Conductance"
+    stim_info["input_type"] = "conductance"
     with pytest.raises(AttributeError, match="input_resistance"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     # add dummy "input_resistance" in the target cell, try again
     cell_manager = ringtest_stimulus_manager._target_manager._cell_manager
     cell = cell_manager.get_cell(1)
     cell.extra_attrs["input_resistance"] = 0.01
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[1]
     assert np.isclose(stimulus.amp_mean, 0.01805599)
     assert np.isclose(stimulus.amp_var, 3.62243e-05)
@@ -577,17 +598,17 @@ def test_absolute_shot_noise(ringtest_stimulus_manager):
 
     # Current Mode
     stim_info = {
-        "Pattern": "AbsoluteShotNoise",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "Dt": 0.5,
-        "RiseTime": 0.1,
-        "DecayTime": 0.5,
-        "Mean": 10,
-        "Sigma": 1,
+        "module": "absolute_shot_noise",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "dt": 0.5,
+        "rise_time": 0.1,
+        "decay_time": 0.5,
+        "mean": 10,
+        "sigma": 1,
     }
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[0]
     assert isinstance(stimulus, smng.AbsoluteShotNoise)
     assert np.isclose(stimulus.amp_mean, 0.08024884)
@@ -601,8 +622,8 @@ def test_absolute_shot_noise(ringtest_stimulus_manager):
     npt.assert_allclose(signal_source.time_vec, [0, 0, 0.5, 1.0, 1.5, 2, 2])
 
     # Conductance Mode
-    stim_info["Mode"] = "Conductance"
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    stim_info["input_type"] = "conductance"
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[1]
     signal_source = stimulus.stimList[0]
     assert isinstance(signal_source, st.ConductanceSource)
@@ -617,17 +638,17 @@ def test_ornstein_uhlenbeck(ringtest_stimulus_manager):
 
     # Current Mode
     stim_info = {
-        "Pattern": "OrnsteinUhlenbeck",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "Dt": 0.5,
-        "Tau": 2.7,
-        "Reversal": 0.1,
-        "Mean": 10,
-        "Sigma": 1,
+        "module": "ornstein_uhlenbeck",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "dt": 0.5,
+        "tau": 2.7,
+        "reversal": 0.1,
+        "mean": 10,
+        "sigma": 1,
     }
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[0]
     assert isinstance(stimulus, smng.OrnsteinUhlenbeck)
     assert np.isclose(stimulus.tau, 2.7)
@@ -642,9 +663,9 @@ def test_ornstein_uhlenbeck(ringtest_stimulus_manager):
     npt.assert_allclose(signal_source.time_vec, [0, 0, 0.5, 1.0, 1.5, 2, 2])
 
     # Conductance Mode
-    stim_info["Mode"] = "Conductance"
-    stim_info["Seed"] = 1234
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    stim_info["input_type"] = "conductance"
+    stim_info["random_seed"] = 1234
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[1]
     assert np.isclose(stimulus.tau, 2.7)
     assert np.isclose(stimulus.seed, 1234)
@@ -663,18 +684,18 @@ def test_relative_ornstein_uhlenbeck(ringtest_stimulus_manager):
 
     # Current Mode
     stim_info = {
-        "Pattern": "RelativeOrnsteinUhlenbeck",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "Dt": 0.5,
-        "Tau": 2.7,
-        "Reversal": 0.1,
-        "MeanPercent": 10,
-        "SDPercent": 1,
-        "Seed": 5678,
+        "module": "relative_ornstein_uhlenbeck",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "dt": 0.5,
+        "tau": 2.7,
+        "reversal": 0.1,
+        "mean_percent": 10,
+        "sd_percent": 1,
+        "random_seed": 5678,
     }
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[0]
     assert isinstance(stimulus, smng.RelativeOrnsteinUhlenbeck)
     assert np.isclose(stimulus.tau, 2.7)
@@ -689,14 +710,14 @@ def test_relative_ornstein_uhlenbeck(ringtest_stimulus_manager):
     npt.assert_allclose(signal_source.time_vec, [0, 0, 0.5, 1.0, 1.5, 2, 2])
 
     # Conductance Mode, cell must contain attribute input_resistance
-    stim_info["Mode"] = "Conductance"
+    stim_info["input_type"] = "conductance"
     with pytest.raises(AttributeError, match="input_resistance"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     # add dummy "input_resistance" in the target cell, try again
     cell_manager = ringtest_stimulus_manager._target_manager._cell_manager
     cell = cell_manager.get_cell(1)
     cell.extra_attrs["input_resistance"] = 0.02
-    ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    ringtest_stimulus_manager.interpret(target_onecell, _input(stim_info, target_onecell))
     stimulus = ringtest_stimulus_manager._stimulus[1]
     assert np.isclose(stimulus.tau, 2.7)
     assert np.isclose(stimulus.mean, 5)
@@ -723,18 +744,18 @@ def test_current_replay(create_tmp_simulation_config_file, tmp_path):
     utils.write_single_compartment_report(path, times, [data], population="RingA", node_ids=[0])
 
     replay_stim = {
-        "Pattern": "Replay",
-        "Mode": "Current",
-        "Duration": 5.0 + 20.5,
-        "Delay": 0.0,
-        "Path": str(path),
-        "RepresentsPhysicalElectrode": True,
-        "Interpolate": True,
+        "module": "replay",
+        "input_type": "current_clamp",
+        "duration": 5.0 + 20.5,
+        "delay": 0.0,
+        "path": str(path),
+        "represents_physical_electrode": True,
+        "interpolate": True,
     }
 
     nd_replay = Neurodamus(create_tmp_simulation_config_file)
     replay_manager = smng.StimulusManager(nd_replay._target_manager)
-    replay_manager.interpret("RingA_Cell0", replay_stim)
+    replay_manager.interpret("RingA_Cell0", _input(replay_stim, "RingA_Cell0"))
     replay_source = replay_manager._stimulus[0].stimList[0]
     replay_clamp = next(iter(replay_source._clamps)).clamp
 
@@ -765,308 +786,308 @@ def test_current_replay(create_tmp_simulation_config_file, tmp_path):
 
 def test_error_unknown_pattern(ringtest_stimulus_manager):
     stim_info = {
-        "Pattern": "Unknown",
+        "module": "poisson",
     }
-    with pytest.raises(ConfigurationError, match="No implementation for Stimulus Unknown"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+    with pytest.raises(ConfigurationError, match="No implementation for Stimulus poisson"):
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
 
 def test_error_ornsteinuhlenbeck(ringtest_stimulus_manager):
     """Test various checks on OrnsteinUhlenbeck parameters"""
     stim_info = {
-        "Pattern": "OrnsteinUhlenbeck",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "Tau": 2.7,
-        "Reversal": 0.1,
-        "Mean": 10,
-        "Sigma": 1,
-        "Dt": -1,
+        "module": "ornstein_uhlenbeck",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "tau": 2.7,
+        "reversal": 0.1,
+        "mean": 10,
+        "sigma": 1,
+        "dt": -1,
     }
     with pytest.raises(Exception, match="OrnsteinUhlenbeck time-step must be positive"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
     stim_info = {
-        "Pattern": "OrnsteinUhlenbeck",
-        "Mode": "Voltage",
-        "Duration": 2,
-        "Delay": 0,
-        "Dt": 0.5,
-        "Tau": 2.7,
-        "Reversal": 0.1,
-        "Mean": 10,
-        "Sigma": 1,
+        "module": "ornstein_uhlenbeck",
+        "input_type": "voltage_clamp",
+        "duration": 2,
+        "delay": 0,
+        "dt": 0.5,
+        "tau": 2.7,
+        "reversal": 0.1,
+        "mean": 10,
+        "sigma": 1,
     }
     with pytest.raises(
         Exception, match="OrnsteinUhlenbeck must be used with mode Current or Conductance"
     ):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
     stim_info = {
-        "Pattern": "OrnsteinUhlenbeck",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "Dt": 0.5,
-        "Tau": -2.7,
-        "Reversal": 0.1,
-        "Mean": 10,
-        "Sigma": 1,
+        "module": "ornstein_uhlenbeck",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "dt": 0.5,
+        "tau": -2.7,
+        "reversal": 0.1,
+        "mean": 10,
+        "sigma": 1,
     }
     with pytest.raises(Exception, match="OrnsteinUhlenbeck relaxation time must be non-negative"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
     stim_info = {
-        "Pattern": "OrnsteinUhlenbeck",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "Dt": 0.5,
-        "Tau": 2.7,
-        "Reversal": 0.1,
-        "Mean": 10,
-        "Sigma": -1,
+        "module": "ornstein_uhlenbeck",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "dt": 0.5,
+        "tau": 2.7,
+        "reversal": 0.1,
+        "mean": 10,
+        "sigma": -1,
     }
     with pytest.raises(Exception, match="OrnsteinUhlenbeck standard deviation must be positive"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
 
 def test_error_relative_ornsteinuhlenbeck(ringtest_stimulus_manager):
     """Test various checks on RelativeOrnsteinUhlenbeck parameters"""
 
     stim_info = {
-        "Pattern": "RelativeOrnsteinUhlenbeck",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "Dt": 0.5,
-        "Tau": 2.7,
-        "Reversal": 0.1,
-        "MeanPercent": 10,
-        "SDPercent": -1,
-        "Seed": 5678,
+        "module": "relative_ornstein_uhlenbeck",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "dt": 0.5,
+        "tau": 2.7,
+        "reversal": 0.1,
+        "mean_percent": 10,
+        "sd_percent": -1,
+        "random_seed": 5678,
     }
     with pytest.raises(
         Exception, match="RelativeOrnsteinUhlenbeck standard deviation must be positive"
     ):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
 
 def test_error_sinusoidal(ringtest_stimulus_manager):
     """Test various checks on Sinusoidal parameters"""
 
     stim_info = {
-        "Pattern": "Sinusoidal",
-        "Mode": "Current",
-        "AmpStart": 20,
-        "Frequency": 1 / (2 * np.pi),
-        "Duration": 10,
-        "Delay": 0,
-        "Dt": -1,
+        "module": "sinusoidal",
+        "input_type": "current_clamp",
+        "amp_start": 20,
+        "frequency": 1 / (2 * np.pi),
+        "duration": 10,
+        "delay": 0,
+        "dt": -1,
     }
     with pytest.raises(Exception, match="Sinusoidal time-step must be positive"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
 
 def test_error_noise(ringtest_stimulus_manager):
     """Test various checks on Noise parameters"""
 
     stim_info = {
-        "Pattern": "Noise",
-        "Mode": "Current",
-        "Mean": 5.0,
-        "Variance": 0.1,
-        "Duration": 5,
-        "Delay": 1,
-        "Dt": -1,
+        "module": "noise",
+        "input_type": "current_clamp",
+        "mean": 5.0,
+        "variance": 0.1,
+        "duration": 5,
+        "delay": 1,
+        "dt": -1,
     }
     with pytest.raises(Exception, match="Noise time-step must be positive"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
     stim_info = {
-        "Pattern": "Noise",
-        "Mode": "Current",
-        "Mean": 5.0,
-        "Variance": -0.1,
-        "Duration": 5,
-        "Delay": 1,
-        "Dt": 1,
+        "module": "noise",
+        "input_type": "current_clamp",
+        "mean": 5.0,
+        "variance": -0.1,
+        "duration": 5,
+        "delay": 1,
+        "dt": 1,
     }
     with pytest.raises(Exception, match="Noise variance must be positive"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
     stim_info = {
-        "Pattern": "Noise",
-        "Mode": "Current",
-        "MeanPercent": 5.0,
-        "Variance": -0.1,
-        "Duration": 5,
-        "Delay": 1,
-        "Dt": 1,
+        "module": "noise",
+        "input_type": "current_clamp",
+        "mean_percent": 5.0,
+        "variance": -0.1,
+        "duration": 5,
+        "delay": 1,
+        "dt": 1,
     }
     with pytest.raises(Exception, match="Noise variance percent must be positive"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
 
 def test_error_shotnoise(ringtest_stimulus_manager):
     """Test various checks on ShotNoise parameters"""
 
     stim_info = {
-        "Pattern": "ShotNoise",
-        "Mode": "Current",
-        "Duration": 4,
-        "Delay": 1,
-        "RiseTime": 0.1,
-        "DecayTime": 0.5,
-        "AmpMean": 20,
-        "AmpVar": 10,
-        "Rate": 1000,
-        "Dt": -1,
+        "module": "shot_noise",
+        "input_type": "current_clamp",
+        "duration": 4,
+        "delay": 1,
+        "rise_time": 0.1,
+        "decay_time": 0.5,
+        "amp_mean": 20,
+        "amp_var": 10,
+        "rate": 1000,
+        "dt": -1,
     }
     with pytest.raises(Exception, match="ShotNoise time-step must be positive"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
     stim_info = {
-        "Pattern": "ShotNoise",
-        "Mode": "Voltage",
-        "Duration": 4,
-        "Delay": 1,
-        "RiseTime": 0.1,
-        "DecayTime": 0.5,
-        "AmpMean": 20,
-        "AmpVar": 10,
-        "Rate": 1000,
-        "Dt": -1,
+        "module": "shot_noise",
+        "input_type": "voltage_clamp",
+        "duration": 4,
+        "delay": 1,
+        "rise_time": 0.1,
+        "decay_time": 0.5,
+        "amp_mean": 20,
+        "amp_var": 10,
+        "rate": 1000,
+        "dt": -1,
     }
     with pytest.raises(Exception, match="ShotNoise must be used with mode Current or Conductance"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
     stim_info = {
-        "Pattern": "ShotNoise",
-        "Mode": "Current",
-        "Duration": 4,
-        "Delay": 1,
-        "RiseTime": 0.5,
-        "DecayTime": 0.1,
-        "AmpMean": 20,
-        "AmpVar": 10,
-        "Rate": 1000,
+        "module": "shot_noise",
+        "input_type": "current_clamp",
+        "duration": 4,
+        "delay": 1,
+        "rise_time": 0.5,
+        "decay_time": 0.1,
+        "amp_mean": 20,
+        "amp_var": 10,
+        "rate": 1000,
     }
     with pytest.raises(
         Exception, match="ShotNoise bi-exponential rise time must be smaller than decay time"
     ):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
     stim_info = {
-        "Pattern": "ShotNoise",
-        "Mode": "Current",
-        "Duration": 4,
-        "Delay": 1,
-        "RiseTime": 0.1,
-        "DecayTime": 0.5,
-        "AmpMean": 0,
-        "AmpVar": 10,
-        "Rate": 1000,
+        "module": "shot_noise",
+        "input_type": "current_clamp",
+        "duration": 4,
+        "delay": 1,
+        "rise_time": 0.1,
+        "decay_time": 0.5,
+        "amp_mean": 0,
+        "amp_var": 10,
+        "rate": 1000,
     }
     with pytest.raises(Exception, match="ShotNoise amplitude mean must be non-zero"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
     stim_info = {
-        "Pattern": "ShotNoise",
-        "Mode": "Current",
-        "Duration": 4,
-        "Delay": 1,
-        "RiseTime": 0.1,
-        "DecayTime": 0.5,
-        "AmpMean": 20,
-        "AmpVar": -10,
-        "Rate": 1000,
+        "module": "shot_noise",
+        "input_type": "current_clamp",
+        "duration": 4,
+        "delay": 1,
+        "rise_time": 0.1,
+        "decay_time": 0.5,
+        "amp_mean": 20,
+        "amp_var": -10,
+        "rate": 1000,
     }
     with pytest.raises(Exception, match="ShotNoise amplitude variance must be positive"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
 
 def test_error_relative_shotnoise(ringtest_stimulus_manager):
     """Test various checks on RelativeShotNoise parameters"""
 
     stim_info = {
-        "Pattern": "RelativeShotNoise",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "RiseTime": 0.1,
-        "DecayTime": 0.5,
-        "MeanPercent": 20,
-        "SDPercent": -0.5,
+        "module": "relative_shot_noise",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "rise_time": 0.1,
+        "decay_time": 0.5,
+        "mean_percent": 20,
+        "sd_percent": -0.5,
     }
     with pytest.raises(Exception, match="RelativeShotNoise stdev percent must be positive"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
     stim_info = {
-        "Pattern": "RelativeShotNoise",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "RiseTime": 0.1,
-        "DecayTime": 0.5,
-        "MeanPercent": 20,
-        "SDPercent": 0.5,
-        "RelativeSkew": 1.5,
+        "module": "relative_shot_noise",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "rise_time": 0.1,
+        "decay_time": 0.5,
+        "mean_percent": 20,
+        "sd_percent": 0.5,
+        "relative_skew": 1.5,
     }
     with pytest.raises(Exception, match=r"RelativeShotNoise relative skewness must be in \[0,1\]"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
 
 def test_error_absolute_shot_noise(ringtest_stimulus_manager):
     """Test various checks on AbsoluteShotNoise parameters"""
 
     stim_info = {
-        "Pattern": "AbsoluteShotNoise",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "Dt": 0.5,
-        "RiseTime": 0.1,
-        "DecayTime": 0.5,
-        "Mean": 10,
-        "Sigma": -1,
+        "module": "absolute_shot_noise",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "dt": 0.5,
+        "rise_time": 0.1,
+        "decay_time": 0.5,
+        "mean": 10,
+        "sigma": -1,
     }
     with pytest.raises(Exception, match="AbsoluteShotNoise stdev must be positive"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
     stim_info = {
-        "Pattern": "AbsoluteShotNoise",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "Dt": 0.5,
-        "RiseTime": 0.1,
-        "DecayTime": 0.5,
-        "Mean": 10,
-        "Sigma": 1,
-        "RelativeSkew": 1.5,
+        "module": "absolute_shot_noise",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "dt": 0.5,
+        "rise_time": 0.1,
+        "decay_time": 0.5,
+        "mean": 10,
+        "sigma": 1,
+        "relative_skew": 1.5,
     }
     with pytest.raises(Exception, match=r"AbsoluteShotNoise relative skewness must be in \[0,1\]"):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
 
 
 def test_warning_ornsteinuhlenbeck(caplog, ringtest_stimulus_manager):
     """Warning on negativte mean + abs(mean)<2*sigma"""
 
     stim_info = {
-        "Pattern": "OrnsteinUhlenbeck",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "Dt": 0.5,
-        "Tau": 2.7,
-        "Reversal": 0.1,
-        "Mean": -10,
-        "Sigma": 1,
+        "module": "ornstein_uhlenbeck",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "dt": 0.5,
+        "tau": 2.7,
+        "reversal": 0.1,
+        "mean": -10,
+        "sigma": 1,
     }
     with caplog.at_level(logging.WARNING):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
         assert "OrnsteinUhlenbeck signal is mostly zero" in caplog.text
 
 
@@ -1074,16 +1095,16 @@ def test_warning_relative_ornsteinuhlenbeck(caplog, ringtest_stimulus_manager):
     """Warning on negativte mean + abs(mean)<2*sigma"""
 
     stim_info = {
-        "Pattern": "RelativeOrnsteinUhlenbeck",
-        "Mode": "Current",
-        "Duration": 2,
-        "Delay": 0,
-        "Dt": 0.5,
-        "Tau": 2.7,
-        "Reversal": 0.1,
-        "MeanPercent": -10,
-        "SDPercent": 1,
+        "module": "relative_ornstein_uhlenbeck",
+        "input_type": "current_clamp",
+        "duration": 2,
+        "delay": 0,
+        "dt": 0.5,
+        "tau": 2.7,
+        "reversal": 0.1,
+        "mean_percent": -10,
+        "sd_percent": 1,
     }
     with caplog.at_level(logging.WARNING):
-        ringtest_stimulus_manager.interpret(target_onecell, stim_info)
+        ringtest_stimulus_manager.interpret(target_onecell, _invalid_input(stim_info))
         assert "RelativeOrnsteinUhlenbeck signal is mostly zero" in caplog.text

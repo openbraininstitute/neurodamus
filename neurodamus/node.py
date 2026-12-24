@@ -721,18 +721,11 @@ class Node:
         # instantiate
         self._stim_manager = StimulusManager(self._target_manager)
 
-        for stim in self.config.settings.stimuli:
-            target_spec = TargetSpec(stim.get("Target"), None)
-
-            stim_pattern = stim["Pattern"]
-            if stim_pattern == "SynapseReplay":
+        for name, stim in self.config.settings.stimuli.items():
+            if isinstance(stim, libsonata.SimulationConfig.SynapseReplay):
                 continue  # Handled by enable_replay
-            logging.info(
-                " * [STIM] %s (%s): -> %s",
-                stim["Name"],
-                stim_pattern,
-                target_spec,
-            )
+            target_spec = TargetSpec(stim.node_set, None)
+            logging.info(" * [STIM] %s (%s): -> %s", name, stim.module.name, target_spec)
             self._stim_manager.interpret(target_spec, stim)
 
         if self.config.execution.has_extracellular_stimulus:
@@ -753,30 +746,18 @@ class Node:
             logging.info(" -> [REPLAY] Reusing stim file from previous cycle")
             return
 
-        for stim in self.config.settings.stimuli:
-            if stim.get("Pattern") != "SynapseReplay":
-                continue
-            target = stim["Target"]
-            source = stim.get("Source")
-            stim_name = stim["Name"]
+        for name, stim in self.config.settings.stimuli.items():
+            if isinstance(stim, libsonata.SimulationConfig.SynapseReplay):
+                logging.info(
+                    " * [SYN REPLAY] %s -> %s (delay: %d)", name, stim.node_set, stim.delay
+                )
+                self._enable_replay(stim)
 
-            #  - delay: Spike replays are suppressed until a certain time
-            delay = stim.get("Delay", 0.0)
-            logging.info(
-                " * [SYN REPLAY] %s -> %s (delay: %d)",
-                stim_name,
-                target,
-                delay,
-            )
-            self._enable_replay(source, target, stim, delay=delay)
-
-    # -
-    def _enable_replay(
-        self, source, target, stim_conf, tshift=0.0, delay=0.0, connectivity_type=None
-    ):
-        ptype_cls = EngineBase.connection_types.get(connectivity_type)
-        src_target = self.target_manager.get_target(source)
-        dst_target = self.target_manager.get_target(target)
+    def _enable_replay(self, stim: libsonata.SimulationConfig.SynapseReplay):
+        ptype_cls = EngineBase.connection_types[None]
+        # SONATA replay discovers source populations from the spike file.
+        src_target = self.target_manager.get_target(None)
+        dst_target = self.target_manager.get_target(stim.node_set)
 
         if self.config.restore_coreneuron:
             pop_offsets, alias_pop, _virtual_pop_offsets = self._circuits.read_population_offsets()
@@ -784,7 +765,7 @@ class Node:
         for src_pop in src_target.population_names:
             try:
                 log_verbose("Loading replay spikes for population '%s'", src_pop)
-                spike_manager = SpikeManager(stim_conf["SpikeFile"], tshift, src_pop)  # Disposable
+                spike_manager = SpikeManager(stim.spike_file, 0.0, src_pop)  # Disposable
             except MissingSpikesPopulationError:
                 logging.info("  > No replay for src population: '%s'", src_pop)
                 continue
@@ -811,7 +792,7 @@ class Node:
                     dst_pop_str,
                     src_pop_offset,
                 )
-                conn_manager.replay(spike_manager, source, target, delay)
+                conn_manager.replay(spike_manager, None, stim.node_set, stim.delay)
 
     # -
     @mpi_no_errors

@@ -3,7 +3,9 @@
 import json
 import logging
 import os.path
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 import libsonata
 
@@ -78,7 +80,7 @@ class RunConfig:
     compartment_sets_file: str
 
 
-@dataclass
+@dataclass(frozen=True)
 class EField:
     """Dataclass for electric field definition, currently cosinusoid"""
 
@@ -97,7 +99,7 @@ class EField:
 class LoadedSimulationConfig:
     """Normalized configuration data, before CLI overrides or runtime setup.
 
-    Population settings are typed; stimuli retain their existing runtime shape.
+    Inputs retain their libsonata types and declaration order.
     Loading this data does not initialize NEURON.
     """
 
@@ -107,7 +109,7 @@ class LoadedSimulationConfig:
     circuits: dict[str, NodePopulationConfig]
     projections: list[EdgePopulationConfig]
     connections: list[ConnectionOverride]
-    stimuli: list
+    stimuli: Mapping[str, libsonata.SimulationConfig.InputBase]
     reports: dict
     modifications: list
     beta_features: dict
@@ -124,7 +126,10 @@ def load_simulation_config(sim_config: libsonata.SimulationConfig) -> LoadedSimu
         circuits=circuits,
         projections=_classify_edges(circuits, loader.iter_edges()),
         connections=loader.load_connection_overrides(),
-        stimuli=loader.load_stimuli(),
+        # Injection order affects numerical results. Never sort inputs like reports.
+        stimuli=MappingProxyType(
+            {name: sim_config.input(name) for name in sim_config.list_input_names}
+        ),
         reports=loader.load_reports(),
         modifications=sim_config.conditions.modifications(),
         beta_features=sim_config.beta_features,
@@ -279,60 +284,6 @@ class _SonataLoader:
             for libsonata_conn in self._sim_conf.connection_overrides()
         ]
 
-    def load_stimuli(self) -> list:
-        """Read the inputs information parsed by libsonata,
-        and convert them to the internal parameters used by StimulusManager
-        """
-        item_translation = {
-            "module": "Pattern",
-            "input_type": "Mode",
-            "random_seed": "Seed",
-            "series_resistance": "RS",
-            "node_set": "Target",
-            "sd_percent": "SDPercent",
-            "relative_skew": "RelativeSkew",
-        }
-        input_type_translation = {
-            "spikes": "Current",
-            "current_clamp": "Current",
-            "voltage_clamp": "Voltage",
-            "extracellular_stimulation": "Extracellular",
-            "conductance": "Conductance",
-        }
-        module_translation = {"seclamp": "SEClamp", "subthreshold": "SubThreshold"}
-
-        stimuli = []
-        # TODO: loop over self._sim_conf.inputs() list after updating SONATA SPEC and libsonata API,
-        # The order of stimulus injection could lead to minor difference on the results
-        # so need to preserve it as in the config file
-        for name in self._sim_conf.list_input_names:
-            stimulus = self._translate_dict(item_translation, self._sim_conf.input(name))
-            self._adapt_libsonata_fields(stimulus)
-            stimulus["Pattern"] = module_translation.get(
-                stimulus["Pattern"], snake_to_camel(stimulus["Pattern"])
-            )
-            stimulus["Mode"] = input_type_translation.get(stimulus["Mode"], stimulus["Mode"])
-            stimulus["Name"] = name
-            if stimulus["Pattern"] == "SpatiallyUniformEField":
-                fields = [
-                    EField(
-                        duration=self._sim_conf.input(name).duration,
-                        delay=self._sim_conf.input(name).delay,
-                        ex=field.Ex,
-                        ey=field.Ey,
-                        ez=field.Ez,
-                        frequency=field.frequency,
-                        phase=field.phase,
-                        ramp_up_time=self._sim_conf.input(name).ramp_up_time,
-                        ramp_down_time=self._sim_conf.input(name).ramp_down_time,
-                    )
-                    for field in self._sim_conf.input(name).fields
-                ]
-                stimulus["Fields"] = fields
-            stimuli.append(stimulus)
-
-        return stimuli
-
     def load_reports(self):
         # Sorted, since libsonata lists the names as a set, which each process iterates in its own
         # order. Every rank has to see the same one: each lays out its cells' LFP electrode factors
@@ -340,44 +291,3 @@ class _SonataLoader:
         return {
             name: self._sim_conf.report(name) for name in sorted(self._sim_conf.list_report_names)
         }
-
-    @staticmethod
-    def _adapt_libsonata_fields(rep):
-        for key in rep:
-            # Convert enums to its string representation
-            if key in {
-                "Type",
-                "Sections",
-                "Scaling",
-                "Compartments",
-                "Mode",
-                "Pattern",
-                "SpikeLocation",
-            } and not isinstance(rep[key], str):
-                rep[key] = rep[key].name
-            # Convert comma separated variable names to space separated
-            if key == "ReportOn":
-                rep[key] = rep[key].replace(",", " ")
-            # Get the int value of the enum
-            elif key == "SecondOrder":
-                rep[key] = int(rep[key])
-
-    @staticmethod
-    def _translate_dict(item_translation, libsonata_obj) -> dict:
-        """Translate SONATA/libsonata key names (snake_case) to Neurodamus internal paramters"""
-        attrs = [
-            x
-            for x in dir(libsonata_obj)
-            if not x.startswith("__") and not callable(getattr(libsonata_obj, x))
-        ]
-        result = {}
-        for att in attrs:
-            key = item_translation.get(att, snake_to_camel(att))
-            parsed_value = getattr(libsonata_obj, att)
-            if parsed_value is not None:
-                result[key] = parsed_value
-        return result
-
-
-def snake_to_camel(word):
-    return "".join(x.capitalize() or "_" for x in word.split("_"))
