@@ -295,7 +295,6 @@ def apply_cli_overrides(config: "SimulationConfig", overrides: dict) -> "Simulat
         run=run,
         circuits=_select_engines(source.circuits, options.keep_axon),
         connections=[replace(conn) for conn in source.connections],
-        stimuli=deepcopy(source.stimuli),
         projections=list(source.projections),
         reports=dict(source.reports),
         modifications=list(source.modifications),
@@ -427,43 +426,6 @@ class SimulationConfig:
         _input_resistance(self, target_manager)
 
 
-def _check_params(
-    section_name,
-    data,
-    required_fields,
-    numeric_fields=(),
-    non_negatives=(),
-    valid_values=None,
-):
-    """Generic function to check a dict-like data set conforms to the field prescription"""
-    for param in required_fields:
-        if param not in data:
-            raise ConfigurationError(
-                f"simulation config mandatory param not present: [{section_name}] {param}"
-            )
-    for param in set(numeric_fields + non_negatives):
-        val = data.get(param)
-        try:
-            val and float(val)
-        except ValueError as e:
-            raise ConfigurationError(
-                f"simulation config param must be numeric: [{section_name}] {param}"
-            ) from e
-    for param in non_negatives:
-        val = data.get(param)
-        if val and float(val) < 0:
-            raise ConfigurationError(
-                f"simulation config param must be positive: [{section_name}] {param}"
-            )
-
-    for param, valid in (valid_values or {}).items():
-        val = data.get(param)
-        if val and val not in valid:
-            raise ConfigurationError(
-                f"simulation config param value is invalid: [{section_name}] {param} = {val}"
-            )
-
-
 def _loadbal_mode(config: SimulationConfig):
     cli_args = config.cli_options
     if Feature.LoadBalance not in cli_args.restrict_features:
@@ -478,75 +440,37 @@ def _projection_params(config: SimulationConfig):
         _validate_file_extension(proj.location.file)
 
 
-def _stimulus_params(config: SimulationConfig):
-    required_fields = (
-        "Mode",
-        "Pattern",
-        "Duration",
-        "Delay",
+def _stimulus_params(config: SimulationConfig) -> bool:
+    """Enforce Neurodamus constraints after libsonata checks fields and types."""
+    inputs = libsonata.SimulationConfig
+    seeded = (
+        inputs.ShotNoise,
+        inputs.RelativeShotNoise,
+        inputs.AbsoluteShotNoise,
+        inputs.OrnsteinUhlenbeck,
+        inputs.RelativeOrnsteinUhlenbeck,
     )
-    numeric_fields = (
-        "Dt",
-        "RiseTime",
-        "DecayTime",
-        "AmpMean",
-        "AmpVar",
-        "MeanPercent",
-        "SDPercent",
-        "RelativeSkew",
-        "AmpStart",
-        "AmpEnd",
-        "PercentStart",
-        "PercentEnd",
-        "PercentLess",
-        "Mean",
-        "Variance",
-        "Voltage",
-        "RS",
-    )
-    non_negatives = (
-        "Duration",
-        "Delay",
-        "Rate",
-        "Frequency",
-        "Width",
-        "Lambda",
-        "Weight",
-        "Seed",
-        "RampUpTime",
-        "RampDownTime",
-    )
-    valid_values = {
-        "Mode": ("Current", "Voltage", "Conductance", "spikes", "Extracellular"),
-        "Pattern": {
-            "Hyperpolarizing",
-            "Linear",
-            "Noise",
-            "Pulse",
-            "RelativeLinear",
-            "RelativeShotNoise",
-            "SEClamp",
-            "ShotNoise",
-            "Sinusoidal",
-            "SubThreshold",
-            "SynapseReplay",
-            "OrnsteinUhlenbeck",
-            "AbsoluteShotNoise",
-            "RelativeOrnsteinUhlenbeck",
-            "SpatiallyUniformEField",
-            "Replay",
-        },
-    }
-    for stim in config.settings.stimuli:
-        _check_params(
-            "Stimulus " + stim["Name"],
-            stim,
-            required_fields,
-            numeric_fields,
-            non_negatives,
-            valid_values,
-        )
-    return any(stim["Mode"] == "Extracellular" for stim in config.settings.stimuli)
+    extracellular = False
+    for name, stim in config.settings.stimuli.items():
+        if stim.delay < 0 or stim.duration < 0:
+            raise ConfigurationError(f"Stimulus {name}: delay and duration must be non-negative")
+        if isinstance(stim, seeded) and stim.random_seed is not None and stim.random_seed < 0:
+            raise ConfigurationError(f"Stimulus {name}: random_seed must be non-negative")
+        if isinstance(stim, inputs.SpatiallyUniformEField) and (
+            stim.ramp_up_time < 0 or stim.ramp_down_time < 0
+        ):
+            raise ConfigurationError(f"Stimulus {name}: ramp times must be non-negative")
+        if isinstance(stim, inputs.Poisson):
+            raise ConfigurationError(f"Unsupported stimulus module: [{name}] {stim.module.name}")
+        if isinstance(stim, inputs.ShotNoise) and stim.rate < 0:
+            raise ConfigurationError(f"Stimulus {name}: rate must be non-negative")
+        if isinstance(stim, (inputs.Pulse, inputs.Sinusoidal)) and stim.frequency < 0:
+            raise ConfigurationError(f"Stimulus {name}: frequency must be non-negative")
+        if isinstance(stim, inputs.Pulse) and stim.width < 0:
+            raise ConfigurationError(f"Stimulus {name}: width must be non-negative")
+        if stim.input_type == inputs.InputBase.InputType.extracellular_stimulation:
+            extracellular = True
+    return extracellular
 
 
 def _validate_file_extension(path):
@@ -1042,16 +966,16 @@ def check_connections_configure(config: SimulationConfig, target_manager) -> Non
 
 def _input_resistance(config: SimulationConfig, target_manager):
     prop = "@dynamics:input_resistance"
-    for stim in config.settings.stimuli:
-        target_or_cs_name = stim["Target"] if "Target" in stim else stim["CompartmentSet"]
-        if stim["Mode"] == "Conductance" and stim["Pattern"] in {
-            "RelativeShotNoise",
-            "RelativeOrnsteinUhlenbeck",
-        }:
+    inputs = libsonata.SimulationConfig
+    for stim in config.settings.stimuli.values():
+        if stim.input_type == inputs.InputBase.InputType.conductance and isinstance(
+            stim, (inputs.RelativeShotNoise, inputs.RelativeOrnsteinUhlenbeck)
+        ):
+            target_or_cs_name = stim.node_set or stim.compartment_set
             # NOTE: use target_manager to read the population names of hoc or NodeSet targets
             population_names = (
                 target_manager.get_target(target_or_cs_name).population_names
-                if "Target" in stim
+                if stim.node_set is not None
                 else [target_manager.get_compartment_set(target_or_cs_name).population]
             )
             for population in population_names:

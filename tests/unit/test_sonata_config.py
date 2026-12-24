@@ -1,16 +1,15 @@
 import json
 from pathlib import Path
 
-import pytest
 import libsonata
+import pytest
 
-from tests import utils
 from tests.conftest import RINGTEST_DIR
 
+from neurodamus import Neurodamus
 from neurodamus.core.configuration import resolve_simulation_config
 from neurodamus.core.simulation_runtime import SimulationRuntime
 from neurodamus.io.sonata_config import load_simulation_config
-from neurodamus import Neurodamus
 
 
 def test_parse_base():
@@ -259,36 +258,34 @@ def test_parse_ouput(create_tmp_simulation_config):
 def test_parse_inputs(create_tmp_simulation_config):
     config = resolve_simulation_config(create_tmp_simulation_config, {})
 
-    expected_input_hp = {
-        "Pattern": "Hyperpolarizing",
-        "Mode": "Current",
-        "Target": "200_L5_PCs",
-        "Delay": 0.,
-        "Duration": 10000.0
-    }
-    assert config.settings.stimuli[0] == utils.merge_dicts(config.settings.stimuli[0], expected_input_hp)
-
-    input_RSN = config.settings.stimuli[1]
-    expected_input_RSN = {
-        "Pattern": "RelativeShotNoise",
-        "Mode": "Current",
-        "DecayTime": 4.,
-        "RiseTime": 0.4,
-        "Delay": 0.,
-        "Duration": 1000.,
-        "MeanPercent": 70.,
-        "RelativeSkew": 0.63,
-        "SDPercent": 40.,
-        "Dt": 0.25
-    }
-    assert input_RSN == utils.merge_dicts(input_RSN, expected_input_RSN)
-    assert input_RSN.get("Seed") is None
-
-    expected_input_subthreshold = {
-        "Pattern": "SubThreshold",
-        "PercentLess": 50.0
-    }
-    assert config.settings.stimuli[2] == utils.merge_dicts(config.settings.stimuli[2], expected_input_subthreshold)
+    inputs = config.settings.stimuli
+    assert list(inputs) == ["hypamp_mosaic", "RelativeShotNoise_L5E_inject", "subthreshould_mosaic"]
+    hp, shot, subthreshold = inputs.values()
+    types = libsonata.SimulationConfig
+    assert isinstance(hp, types.Hyperpolarizing)
+    assert hp.module == types.InputBase.Module.hyperpolarizing
+    assert hp.input_type == types.InputBase.InputType.current_clamp
+    assert hp.node_set == "200_L5_PCs"
+    assert hp.delay == 0
+    assert hp.duration == 10000
+    assert isinstance(shot, types.RelativeShotNoise)
+    assert shot.module == types.InputBase.Module.relative_shot_noise
+    assert shot.input_type == types.InputBase.InputType.current_clamp
+    assert shot.decay_time == 4
+    assert shot.rise_time == 0.4
+    assert shot.delay == 0
+    assert shot.duration == 1000
+    assert shot.mean_percent == 70
+    assert shot.relative_skew == 0.63
+    assert shot.sd_percent == 40
+    assert shot.dt == 0.25
+    assert shot.random_seed is None
+    assert subthreshold.module == types.InputBase.Module.subthreshold
+    assert subthreshold.percent_less == 50
+    with pytest.raises(TypeError):
+        inputs["new"] = hp
+    with pytest.raises(AttributeError):
+        shot.dt = 1.0
 
 
 def test_sonata_config_from_simulation_config_object():

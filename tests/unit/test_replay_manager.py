@@ -2,20 +2,20 @@ import json
 import os
 from tempfile import NamedTemporaryFile
 
+import libsonata
+import numpy as np
 import numpy.testing as npt
 import pytest
+from scipy.signal import find_peaks
 
 from tests import utils
 from tests.conftest import RINGTEST_DIR
 
 from neurodamus import Neurodamus
 from neurodamus.connection import NetConType
+from neurodamus.core import NeuronWrapper as Nd
 from neurodamus.core.configuration import ConfigurationError, Feature, resolve_simulation_config
 from neurodamus.replay import MissingSpikesPopulationError, SpikeManager
-from neurodamus.core import NeuronWrapper as Nd
-
-import numpy as np
-from scipy.signal import find_peaks
 
 INPUT_SPIKES_FILE = str(RINGTEST_DIR / "input_spikes.h5")
 
@@ -138,13 +138,14 @@ def test_sonata_parse_synapse_replay_input(create_tmp_simulation_config):
     config = resolve_simulation_config(create_tmp_simulation_config, {})
 
     assert len(config.settings.stimuli) == 1
-    spikes_replay = config.settings.stimuli[0]
-    assert spikes_replay["Target"] == "RingB"
-    assert spikes_replay["Mode"] == "Current"
-    assert spikes_replay["Pattern"] == "SynapseReplay"
-    assert spikes_replay["Delay"] == 0.0
-    assert spikes_replay["Duration"] == 50.0
-    assert spikes_replay["SpikeFile"] == INPUT_SPIKES_FILE
+    spikes_replay = config.settings.stimuli["spikeReplay"]
+    assert isinstance(spikes_replay, libsonata.SimulationConfig.SynapseReplay)
+    assert spikes_replay.node_set == "RingB"
+    assert spikes_replay.input_type == libsonata.SimulationConfig.InputBase.InputType.spikes
+    assert spikes_replay.module == libsonata.SimulationConfig.InputBase.Module.synapse_replay
+    assert spikes_replay.delay == 0.0
+    assert spikes_replay.duration == 50.0
+    assert spikes_replay.spike_file == INPUT_SPIKES_FILE
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [

@@ -176,6 +176,23 @@ def test_cli_overrides_return_frozen_snapshots(tmp_path):
     assert chained.execution.report_buffer_size == 64
 
 
+@pytest.mark.parametrize("field", ["delay", "random_seed"])
+def test_negative_stimulus_values_fail_during_resolution(field):
+    stimulus = {
+        "input_type": "current_clamp",
+        "module": "ornstein_uhlenbeck",
+        "node_set": "RingA",
+        "delay": 0,
+        "duration": 10,
+        "tau": 2,
+        "mean": 0,
+        "sigma": 1,
+    }
+    stimulus[field] = -1
+    with pytest.raises(ConfigurationError, match=f"Stimulus noisy: {field}"):
+        resolve_simulation_config(simulation(inputs={"noisy": stimulus}))
+
+
 def test_node_accepts_snapshot_without_mutating_it(tmp_path):
     base = resolve_simulation_config(simulation(), {"keep_axon": True, "use_color": False})
     node = Node(base, {"output_path": str(tmp_path), "dump_cell_state": "2-4"})

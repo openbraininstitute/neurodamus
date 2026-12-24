@@ -1,9 +1,19 @@
-from neurodamus.node import Node
-from neurodamus.core.configuration import GlobalConfig, LogLevel
+import json
 from pathlib import Path
+
+import libsonata
+
+from neurodamus.core.configuration import GlobalConfig, LogLevel
+from neurodamus.node import Node
 
 SIM_DIR = Path(__file__).parent.parent.absolute() / "simulations" / "sscx-v7-plasticity"
 CONFIG_FILE = SIM_DIR / "simulation_config_base.json"
+
+
+def _node_with_input(name, stimulus):
+    config = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    config.setdefault("inputs", {})[name] = stimulus
+    return Node(libsonata.SimulationConfig(json.dumps(config), str(SIM_DIR)))
 
 
 def test_input_resistance():
@@ -12,23 +22,20 @@ def test_input_resistance():
     """
     # create Node from config
     GlobalConfig.verbosity = LogLevel.VERBOSE
-    n = Node(str(CONFIG_FILE))
-
-    # append Stimulus and StimulusInject blocks programmatically
-    # relativeOU
-    STIM_relativeOU = {
-        "Mode": "Conductance",
-        "Pattern": "RelativeOrnsteinUhlenbeck",
-        "Delay": 50,
-        "Duration": 200,
-        "Reversal": 0,
-        "Tau": 2.8,
-        "MeanPercent": 20,
-        "SDPercent": 20,
-        "Name": "relativeOU",
-        "Target": "L5_5cells"
-    }
-    n.config.settings.stimuli.append(STIM_relativeOU)
+    n = _node_with_input(
+        "relativeOU",
+        {
+            "input_type": "conductance",
+            "module": "relative_ornstein_uhlenbeck",
+            "delay": 50,
+            "duration": 200,
+            "reversal": 0,
+            "tau": 2.8,
+            "mean_percent": 20,
+            "sd_percent": 20,
+            "node_set": "L5_5cells",
+        },
+    )
 
     # setup sim
     n.load_targets()
@@ -65,25 +72,22 @@ def test_input_resistance_2():
     """
     # create Node from config
     GlobalConfig.verbosity = LogLevel.VERBOSE
-    n = Node(str(CONFIG_FILE))
-
-    # append Stimulus and StimulusInject blocks programmatically
-    # relativeSN
-    STIM_relativeSN = {
-        "Mode": "Conductance",
-        "Pattern": "RelativeShotNoise",
-        "Delay": 50,
-        "Duration": 200,
-        "Reversal": 0,
-        "RiseTime": 2.8,
-        "DecayTime": 28,
-        "RelativeSkew": 0.5,
-        "MeanPercent": 20,
-        "SDPercent": 20,
-        "Name": "relativeSN",
-        "Target": "L5_5cells"
-    }
-    n.config.settings.stimuli.append(STIM_relativeSN)
+    n = _node_with_input(
+        "relativeSN",
+        {
+            "input_type": "conductance",
+            "module": "relative_shot_noise",
+            "delay": 50,
+            "duration": 200,
+            "reversal": 0,
+            "rise_time": 2.8,
+            "decay_time": 28,
+            "relative_skew": 0.5,
+            "mean_percent": 20,
+            "sd_percent": 20,
+            "node_set": "L5_5cells",
+        },
+    )
 
     # setup sim
     n.load_targets()
