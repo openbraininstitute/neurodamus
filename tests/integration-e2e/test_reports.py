@@ -376,7 +376,7 @@ def test_reports_compartment_vs_summation_reference_compartment_set(create_tmp_s
     within numerical tolerance.
     """
     nd = Neurodamus(create_tmp_simulation_config_file)
-    output_dir = Path(SimConfig.output_root)
+    output_dir = Path(SimConfig.settings.run.output_root)
     is_v5_sonata = "output_sonata2" in str(output_dir)
     reference_dir = V5_SONATA / "reference" / "reports" if is_v5_sonata else RINGTEST_DIR / "reference" / "reports"
 
@@ -562,7 +562,7 @@ def test_results_are_identical_with_single_report(create_tmp_simulation_config_f
     the report works correctly without relying on cached targets.
     """
     nd = Neurodamus(create_tmp_simulation_config_file)
-    output_dir = Path(SimConfig.output_root)
+    output_dir = Path(SimConfig.settings.run.output_root)
     reference_dir = RINGTEST_DIR / "reference" / "reports"
     nd.run()
 
@@ -585,7 +585,7 @@ def test_reports_cell_permute(create_tmp_simulation_config_file):
     Test that enabling cell permutation (cell_permute=node-adjacency) preserves report consistency.
     """
     nd = Neurodamus(create_tmp_simulation_config_file, cell_permute="node-adjacency", keep_build=True)
-    output_dir = Path(SimConfig.output_root)
+    output_dir = Path(SimConfig.settings.run.output_root)
     reference_dir = V5_SONATA / "reference" / "reports"
     sim_conf = CoreSimulationConfig.load("build/sim.conf")
     assert sim_conf.cell_permute == 1

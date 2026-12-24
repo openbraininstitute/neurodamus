@@ -114,8 +114,8 @@ class ACellSynReader(object):
 class ACellSynapseManager(ConnectionManagerBase):
     conn_factory = ACellConnection
 
-    def open_synapse_file(self, synapse_file, n_synapse_files=None, src_pop_id=0):
-        logging.info("Opening Synapse file %s", synapse_file)
+    def open_edge_location(self, location, *, src_pop_name=None):
+        logging.info("Opening Synapse file %s", location.file)
         self._synapse_reader = ACellSynReader()
 
     def _add_synapses(self, cur_conn, syns_params, syn_type_restrict=None, base_id=0):

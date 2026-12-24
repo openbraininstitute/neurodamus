@@ -3,6 +3,8 @@
 import logging as _logging
 import os
 import sys
+from pathlib import Path
+from time import strftime
 
 from .pyutils import ConsoleColors
 
@@ -88,6 +90,22 @@ class _LevelColorFormatter(_logging.Formatter):
         )
 
 
+def configure_run_logging(loglevel, logfile, mpi, use_color):
+    """Configure the console before validation; never initialize MPI for logging."""
+    if mpi._pc is None:
+        setup_logging(loglevel, rank=None, use_color=use_color)
+        return
+    from neurodamus import __version__
+
+    logfile = logfile or strftime("pydamus_%Y-%m-%d_%Hh%M.log")
+    if mpi.rank == 0:
+        Path(logfile).parent.mkdir(exist_ok=True, parents=True)
+        Path(logfile).write_text("", encoding="utf-8")
+    mpi.barrier()
+    setup_logging(loglevel, logfile, mpi.rank, use_color=use_color)
+    log_stage(f"Initializing Neurodamus ({__version__}) Logfile: {logfile}")
+
+
 def setup_logging(loglevel, logfile=None, rank=None, use_color=True):
     """Setup neurodamus logging.
     Features tabs and colors output to stdout and pydamus.log
@@ -97,8 +115,6 @@ def setup_logging(loglevel, logfile=None, rank=None, use_color=True):
       logfile: The destination for log messages besides stdout
       rank: A tag so warnings/errors are correctly identified in case of MPI
     """
-    if getattr(setup_logging, "logging_initted", False):
-        return
     assert isinstance(loglevel, int)
     loglevel = min(loglevel, 3)
 
@@ -121,17 +137,18 @@ def setup_logging(loglevel, logfile=None, rank=None, use_color=True):
             except OSError:
                 pass
     hdlr.setFormatter(_LevelColorFormatter(with_time=False, rank=rank, use_color=use_color))
-    if rank == 0:
+    if rank in {0, None}:
         _logging.root.setLevel(verbosity_levels[loglevel])
     else:
         _logging.root.setLevel(_logging.ERROR)
 
-    del _logging.root.handlers[:]
+    for handler in _logging.root.handlers[:]:
+        _logging.root.removeHandler(handler)
+        if isinstance(handler.formatter, _LevelColorFormatter):
+            handler.close()
     _logging.root.addHandler(hdlr)
 
     if logfile:
         fileh = _logging.FileHandler(logfile, encoding="utf-8")
         fileh.setFormatter(_LevelColorFormatter(with_time=True, rank=rank, use_color=False))
         _logging.root.addHandler(fileh)
-
-    setup_logging.logging_initted = True

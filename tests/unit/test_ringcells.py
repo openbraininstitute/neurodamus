@@ -40,7 +40,8 @@ def check_cell(cell):
 ], indirect=True)
 def test_dump_RingB_2cells(create_tmp_simulation_config_file):
     n = neurodamus.Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
-    edges_file, edge_pop = SimConfig.sonata_circuits["RingB"].nrnPath.split(":")
+    location = SimConfig.settings.circuits["RingB"].inner_edge.location
+    edges_file, edge_pop = location.file, location.population
     edge_storage = EdgeStorage(edges_file)
     edges = edge_storage.open_population(edge_pop)
     src_gids = [0, 1]
@@ -102,13 +103,11 @@ def test_dump_RingA_RingB(create_tmp_simulation_config_file):
         check_cell(cell)
 
         if s_pop == t_pop:
-            edges_file, edge_pop = \
-                n.circuits.get_edge_managers(t_pop, t_pop)[0].circuit_conf.nrnPath.split(":")
+            location = n.circuits.get_edge_managers(t_pop, t_pop)[0].circuit_conf.inner_edge.location
         else:
-            edges_file, edge_pop = \
-                n.circuits.get_edge_managers(s_pop, t_pop)[0].circuit_conf["Path"].split(":")
-        edge_storage = EdgeStorage(edges_file)
-        edges = edge_storage.open_population(edge_pop)
+            location = n.circuits.get_edge_managers(s_pop, t_pop)[0].circuit_conf.location
+        edge_storage = EdgeStorage(location.file)
+        edges = edge_storage.open_population(location.population)
         selection = edges.afferent_edges(t_rawgid)
 
         nclist = Nd.cvode.netconlist(n._pc.gid2cell(sgid), cell, "")
@@ -197,7 +196,7 @@ def test_enable_soma_stimulation(create_tmp_simulation_config_file):
 def test_condition_extracellular_calcium_applies_uhill_patch(create_tmp_simulation_config_file):
     """Configuring extracellular calcium condition updates `Use` for chemical synapses."""
     n = Neurodamus(create_tmp_simulation_config_file)
-    assert SimConfig.extracellular_calcium == 1.2
+    assert SimConfig.settings.conditions.extracellular_calcium == 1.2
 
     cellref = n.circuits.get_node_manager("RingA").get_cellref(gid=1)
     # 16 is the `Use` for gid 1; since ringtest does not have

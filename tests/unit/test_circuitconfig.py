@@ -1,111 +1,93 @@
-"""
-Unit tests for the CircuitConfig class (internal data structure),
-and the parsing from a circuit info
-which is usually translated from a SONATA config file done in sonata_config.py
-"""
+"""Tests for typed population settings and their SONATA loading path."""
+
+from dataclasses import FrozenInstanceError
+from types import SimpleNamespace
 
 import pytest
 
 from tests.conftest import RINGTEST_DIR
 
-from neurodamus.core.configuration import ConfigurationError, make_circuit_config
-from neurodamus.io.sonata_config import SonataConfig
+from neurodamus.core.configuration import ConfigurationError, _validate_circuits
+from neurodamus.io.population_config import (
+    EdgePopulationConfig,
+    NodePopulationConfig,
+    PopulationLocation,
+    PopulationTarget,
+)
+from neurodamus.io.sonata_config import load_simulation_config
+from neurodamus.ngv import GlioVascularManager
 
 
 @pytest.mark.parametrize(
     "create_tmp_simulation_config",
-    [
-        {
-            "simconfig_fixture": "ringtest_baseconfig",
-        }
-    ],
+    [{"simconfig_fixture": "ringtest_baseconfig"}],
     indirect=True,
 )
-def test_ringtest_circuitconf(create_tmp_simulation_config):
-    """
-    test the usual flow: read a sonata config file and convert it to CircuitConfig
-    """
-    config_parser = SonataConfig(create_tmp_simulation_config)
-    circuit_dict = config_parser.Circuit.get("RingA")
-    circuit_conf = make_circuit_config(circuit_dict)
-    assert circuit_conf.as_dict() == {
-        "CellLibraryFile": str(RINGTEST_DIR / "nodes_A.h5"),
-        "PopulationName": "RingA",
-        "NodesetName": "Mosaic",
-        "METypePath": str(RINGTEST_DIR / "hoc"),
-        "MorphologyPath": str(RINGTEST_DIR / "morphologies/asc"),
-        "MorphologyType": "asc",
-        "PopulationType": "biophysical",
-        "nrnPath": str(RINGTEST_DIR / "local_edges_A.h5:RingA__RingA__chemical"),
-    }
+def test_ringtest_population_config(create_tmp_simulation_config):
+    config = load_simulation_config(create_tmp_simulation_config).circuits["RingA"]
+    assert config.location == PopulationLocation(str(RINGTEST_DIR / "nodes_A.h5"), "RingA")
+    assert config.name == "RingA"
+    assert config.target == PopulationTarget("Mosaic", "RingA")
+    assert config.models_dir == str(RINGTEST_DIR / "hoc")
+    assert config.morphologies_dir == str(RINGTEST_DIR / "morphologies/asc")
+    assert config.morphology_format == "asc"
+    assert config.population_type == "biophysical"
+    edge = config.inner_edge
+    assert edge.location == PopulationLocation(
+        str(RINGTEST_DIR / "local_edges_A.h5"), "RingA__RingA__chemical"
+    )
+    assert edge.source == edge.file_source == "RingA"
+    assert edge.destination == edge.file_target == "RingA"
 
 
-def test_empty_circuit():
-    """
-    Test manual creation of a dummy CircuitConfig structure for an empty circuit.
-    the least input "CellLibraryFile": "<NONE>" is required.
-    """
-    circuit_dict = {"CellLibraryFile": "<NONE>"}
-    circuit_conf = make_circuit_config(circuit_dict)
-    assert circuit_conf.CellLibraryFile is False
-    assert circuit_conf.nrnPath is False
-    assert circuit_conf.MorphologyPath is False
-    assert circuit_conf.as_dict() == {
-        "CellLibraryFile": False,
-        "nrnPath": False,
-        "MorphologyPath": False,
-    }
+def test_empty_population():
+    config = NodePopulationConfig.empty()
+    assert config.location is None
+    assert config.nodes_file is None
+    assert config.name is None
+    assert config.inner_edge is None
+    assert config.morphologies_dir is None
 
 
-def test_dummy_edges_file():
-    """
-    Test manual creation of a dummy CircuitConfig structure for a circuit without edges file
-    """
-    circuit_dict = {
-        "CellLibraryFile": str(RINGTEST_DIR / "nodes_A.h5"),
-        "METypePath": str(RINGTEST_DIR / "hoc"),
-        "MorphologyPath": str(RINGTEST_DIR / "morphologies/asc"),
-        "nrnPath": "<NONE>",
-    }
-    circuit_conf = make_circuit_config(circuit_dict)
-    assert circuit_conf.CellLibraryFile == str(RINGTEST_DIR / "nodes_A.h5")
-    assert circuit_conf.nrnPath is False
+def test_target_changes_do_not_change_file_identity():
+    config = NodePopulationConfig(
+        location=PopulationLocation("nodes.h5", "A"), target=PopulationTarget("All", "A")
+    )
+    config.target.nodeset_name = "cycle1"
+    config.target.population_name = "runtime_alias"
+    assert config.name == "A"
+    assert config.location.population == "A"
+    with pytest.raises(FrozenInstanceError):
+        config.location.population = "other"
+    assert NodePopulationConfig.empty().target is not NodePopulationConfig.empty().target
 
 
-def test_validate_morphology_path():
-    """
-    Test the validation of morphology path
-    """
-    circuit_dict = {"CellLibraryFile": str(RINGTEST_DIR / "nodes_A.h5"), "nrnPath": "<NONE>"}
-    with pytest.raises(ConfigurationError, match="No morphology path provided"):
-        make_circuit_config(circuit_dict)
+def test_no_legacy_morphology_fallback():
+    config = NodePopulationConfig(
+        location=PopulationLocation("nodes.h5", "A"), morphologies_dir="morphologies"
+    )
+    _validate_circuits(SimpleNamespace(settings=SimpleNamespace(circuits={"A": config})))
+    assert config.morphologies_dir == "morphologies"
+    assert config.morphology_format is None
 
 
-def test_default_morphology_type():
-    """
-    Test the default morphology type (asc) if not given in the circuit info dict,
-    and the MorphologyPath is appended with "/ascii".
-    """
-    circuit_dict = {
-        "CellLibraryFile": str(RINGTEST_DIR / "nodes_A.h5"),
-        "MorphologyPath": "dummy",
-        "nrnPath": "<NONE>",
-    }
-    circuit_conf = make_circuit_config(circuit_dict, req_morphology=False)
-    assert circuit_conf.MorphologyType == "asc"
-    assert circuit_conf.MorphologyPath == "dummy/ascii"
+@pytest.mark.parametrize("nodes_file,edges_file", [
+    ("nodes.sonata", "edges.h5"), ("nodes.h5", "edges.sonata")
+])
+def test_validate_file_extension(nodes_file, edges_file):
+    config = NodePopulationConfig(
+        location=PopulationLocation(nodes_file, "A"),
+        inner_edge=EdgePopulationConfig(
+            PopulationLocation(edges_file, "edges"), "A", "A", "Synaptic", "A", "A"
+        ),
+    )
+    with pytest.raises(ConfigurationError, match=r"\*.sonata files are no longer supported"):
+        _validate_circuits(SimpleNamespace(settings=SimpleNamespace(circuits={"A": config})))
 
 
-def test_validation_file_extension():
-    """
-    Test the validation of file extension for CellLibraryFile and nrnPath
-    """
-    for circuit_dict in [
-        {"CellLibraryFile": "nodes.sonata", "MorphologyPath": "dummy"},
-        {"CellLibraryFile": "nodes.h5", "MorphologyPath": "dummy", "nrnPath": "edges.sonata"},
-    ]:
-        with pytest.raises(
-            ConfigurationError,
-            match=r"\*.sonata files are no longer supported, please rename them to \*.h5",
-        ):
-            make_circuit_config(circuit_dict)
+def test_cached_gliovascular_configuration():
+    manager = object.__new__(GlioVascularManager)
+    manager.circuit_conf = SimpleNamespace(vasculature_path="vasculature.h5")
+    manager.validate_configuration(SimpleNamespace(vasculature_path="vasculature.h5"))
+    with pytest.raises(ConfigurationError, match="same vasculature file"):
+        manager.validate_configuration(SimpleNamespace(vasculature_path="other.h5"))

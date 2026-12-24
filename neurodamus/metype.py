@@ -228,12 +228,15 @@ class METype(BaseCell):
 
         Returns: NetCon obj
         """
-        if SimConfig.spike_location == libsonata.SimulationConfig.Conditions.SpikeLocation.soma:
+        if (
+            SimConfig.settings.conditions.spike_location
+            == libsonata.SimulationConfig.Conditions.SpikeLocation.soma
+        ):
             sec, seg = self.CellRef.soma[0], self.CellRef.soma[0](1)
         else:
             sec, seg = self.CellRef.axon[1], self.CellRef.axon[1](0.5)
         netcon = Nd.NetCon(seg._ref_v, target_pp, sec=sec)
-        netcon.threshold = SimConfig.spike_threshold
+        netcon.threshold = SimConfig.settings.run.spike_threshold
         return netcon
 
     def re_init_rng(self, ion_seed):
@@ -458,9 +461,9 @@ class METypeItem:
         cli_opts = SimConfig.cli_options
         self.local_to_global_matrix = (
             self._make_coord_map_matrix(position, rotation, scale)
-            if cli_opts is None
+            if SimConfig.settings is None
             or cli_opts.enable_coord_mapping
-            or SimConfig.has_extracellular_stimulus
+            or SimConfig.runtime.has_extracellular_stimulus
             else False
         )
 

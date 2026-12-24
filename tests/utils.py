@@ -122,7 +122,7 @@ def get_edge_data(nd, src_pop: str, src_rawgid: int, tgt_pop: str, tgt_rawgid: i
     src_gid = src_rawgid + src_pop_offset
 
     if src_pop == tgt_pop:
-        location = nd.circuits.get_edge_managers(tgt_pop, tgt_pop)[0].circuit_conf.inner_edge
+        location = nd.circuits.get_edge_managers(tgt_pop, tgt_pop)[0].circuit_conf.inner_edge.location
     else:
         location = nd.circuits.get_edge_managers(src_pop, tgt_pop)[0].circuit_conf.location
     edge_storage = EdgeStorage(location.file)
@@ -217,8 +217,8 @@ def check_netcon(src_gid, nc_id, nc, edges, selection, **kwargs):
         kwargs.get("weight", 1.0) * edges.get_attribute("conductance", selection)[nc_id],
     )
     assert np.isclose(nc.delay, _get_attr("delay", kwargs, edges, selection, nc_id))
-    assert np.isclose(nc.threshold, kwargs.get("spike_threshold", SimConfig.spike_threshold))
-    assert np.isclose(nc.x, kwargs.get("v_init", SimConfig.v_init))
+    assert np.isclose(nc.threshold, kwargs.get("spike_threshold", SimConfig.settings.run.spike_threshold))
+    assert np.isclose(nc.x, kwargs.get("v_init", SimConfig.settings.conditions.v_init))
 
 
 def check_synapses(nclist, edges, selection, **kwargs):
@@ -293,16 +293,16 @@ def record_compartment_reports(target_manager: TargetManager, nd_t=0):  # noqa: 
     """
     ascii_recorders = {}
 
-    reports_conf = {name: conf for name, conf in SimConfig.reports.items() if conf.enabled}
+    reports_conf = {name: conf for name, conf in SimConfig.settings.reports.items() if conf.enabled}
 
     for rep_name, rep_conf in reports_conf.items():
         target_spec = TargetSpec(rep_conf.cells, None)
         target = target_manager.get_target(target_spec)
 
         rep_params = create_report_parameters(
-            sim_end=SimConfig.run_conf.tstop,
+            sim_end=SimConfig.settings.run.tstop,
             nd_t=nd_t,
-            output_root=SimConfig.output_root,
+            output_root=SimConfig.settings.run.output_root,
             rep_name=rep_name,
             rep_conf=rep_conf,
             target=target,

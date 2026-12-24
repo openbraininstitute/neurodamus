@@ -114,7 +114,9 @@ class CellManagerBase(_CellManager):
         """
         self._circuit_conf = circuit_conf
         self._target_manager = target_manager
-        self._target_spec = TargetSpec(circuit_conf.nodeset_name, circuit_conf.population_name)
+        self._target_spec = TargetSpec(
+            circuit_conf.target.nodeset_name, circuit_conf.target.population_name
+        )
         self._population_name = None
         self._local_nodes = None
         self._total_cells = 0  # total cells in target, being simulated
@@ -194,9 +196,9 @@ class CellManagerBase(_CellManager):
         ):
             log_verbose("Load balance object doesn't apply to '%s'", self._target_spec.population)
             load_balancer = None
-        if not load_balancer or SimConfig.dry_run:
+        if not load_balancer or SimConfig.cli_options.dry_run:
             gidvec, me_infos, *cell_counts = self._load_nodes(loader_f)
-        elif load_balancer and SimConfig.loadbal_mode == LoadBalanceMode.Memory:
+        elif load_balancer and SimConfig.runtime.loadbal_mode == LoadBalanceMode.Memory:
             gidvec, me_infos, *cell_counts = self._load_nodes_balance_mem(
                 loader_f, load_balancer, cycle
             )
@@ -272,7 +274,7 @@ class CellManagerBase(_CellManager):
     @mpi_no_errors
     def _instantiate_cells(self, cell_type=None, **_opts):
         cell_type = cell_type or self.CellType
-        if SimConfig.crash_test_mode:
+        if SimConfig.cli_options.crash_test:
             cell_type = PointCell
 
         assert cell_type is not None, "Undefined cell_type in Manager"
@@ -307,7 +309,7 @@ class CellManagerBase(_CellManager):
         logging.info(
             " > Dry run on cells... (%d in Rank 0) based on %s memory",
             len(self._local_nodes),
-            SimConfig.memory_tracker.to_string(),
+            SimConfig.runtime.memory_tracker.to_string(),
         )
         cell_offset = self._local_nodes.offset
 
@@ -332,7 +334,7 @@ class CellManagerBase(_CellManager):
                 continue
 
             n_cells = len(cells[:MAX_CELLS])
-            if SimConfig.memory_tracker == MemoryTracker.HEAP:
+            if SimConfig.runtime.memory_tracker == MemoryTracker.HEAP:
                 import memray
 
                 tmp_file = Path(f".tmp_{metype}.bin")
@@ -528,7 +530,7 @@ class CellDistributor(CellManagerBase):
     def load_nodes(self, load_balancer=None, **kw):
         """Gets gids from target, splits and returns a GidSet with all metadata"""
         loader_opts = kw.pop("loader_opts", {}).copy()
-        all_cell_requirements = SimConfig.cell_requirements
+        all_cell_requirements = SimConfig.runtime.cell_requirements
         cell_requirements = all_cell_requirements.get(self._population_name)
         loader = cell_readers.load_sonata
         loader_opts["node_population"] = self._population_name  # mandatory in Sonata
@@ -924,7 +926,7 @@ class LoadBalance:
     def select_lb_mode(sim_config, run_conf, target):
         """A method which selects the load balance mode according to run config"""
         # Check / set load balance mode
-        lb_mode = sim_config.loadbal_mode
+        lb_mode = sim_config.runtime.loadbal_mode
         if lb_mode == LoadBalanceMode.MultiSplit:
             if not sim_config.use_coreneuron:
                 logging.info("Load Balancing ENABLED. Mode: MultiSplit")

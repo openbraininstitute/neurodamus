@@ -4,21 +4,16 @@ import json
 import logging
 import os.path
 from dataclasses import dataclass
-from enum import StrEnum
 
 import libsonata
 
-from .population_config import EdgePopulationConfig, NodePopulationConfig, PopulationLocation
-
-
-class ConnectionTypes(StrEnum):
-    Synaptic = "Synaptic"
-    GapJunction = "GapJunction"
-    NeuroModulation = "NeuroModulation"
-    NeuroGlial = "NeuroGlial"
-    GlioVascular = "GlioVascular"
-    PointProcess = "PointProcess"
-    Exp2Syn = "Exp2Syn"
+from .population_config import (
+    ConnectionTypes,
+    EdgePopulationConfig,
+    NodePopulationConfig,
+    PopulationLocation,
+    PopulationTarget,
+)
 
 
 @dataclass
@@ -65,7 +60,7 @@ class RunConfig:
     dt: float
     base_seed: int
     spike_threshold: float
-    second_order: str
+    second_order: int
     stimulus_seed: int
     ionchannel_seed: int
     minis_seed: int
@@ -80,13 +75,8 @@ class RunConfig:
     simulator: libsonata.SimulationConfig.SimulatorType
     population_name: str | None
     nodeset_name: str
-    celsius: float
-    v_init: float
-    extracellular_calcium: float
-    spike_location: libsonata.SimulationConfig.Conditions.SpikeLocation
     compartment_sets_file: str
     enable_reports: bool | None = None  # set in node.py
-    restore: str | None = None  # set in configuration.py
 
 
 @dataclass
@@ -116,7 +106,7 @@ class LoadedSimulationConfig:
     run: RunConfig
     conditions: libsonata.SimulationConfig.Conditions
     circuits: dict[str, NodePopulationConfig]
-    projections: dict[str, EdgePopulationConfig]
+    projections: list[EdgePopulationConfig]
     connections: list[ConnectionOverride]
     stimuli: list
     reports: dict
@@ -126,52 +116,56 @@ class LoadedSimulationConfig:
 
 def load_simulation_config(sim_config: libsonata.SimulationConfig) -> LoadedSimulationConfig:
     """Load the circuit and normalize both SONATA configurations exactly once."""
-    parser = SonataConfig(sim_config)
+    loader = _SonataLoader(sim_config)
+    circuits = loader.load_node_populations()
     return LoadedSimulationConfig(
         base_path=sim_config.base_path,
-        run=parser.parsedRun,
-        conditions=parser.parsedConditions,
-        circuits=parser.Circuit,
-        projections=parser.parsedProjections,
-        connections=parser.parsedConnects,
-        stimuli=parser.parsedStimuli,
-        reports=parser.parsedReports,
-        modifications=parser.parsedModifications,
-        beta_features=parser.beta_features,
+        run=loader.load_run(),
+        conditions=sim_config.conditions,
+        circuits=circuits,
+        projections=_classify_edges(circuits, loader.iter_edges()),
+        connections=loader.load_connection_overrides(),
+        stimuli=loader.load_stimuli(),
+        reports=loader.load_reports(),
+        modifications=sim_config.conditions.modifications(),
+        beta_features=sim_config.beta_features,
     )
 
 
-class SonataConfig:
-    __slots__ = (
-        "_circuit_conf",  # libsonata.CircuitConfig
-        "_circuits",
-        "_networks",  # expanded SONATA network, decoded once
-        "_sim_conf",  # libsonata.SimulationConfig
-    )
+def _classify_edges(circuits, edges):
+    """Keep the first qualifying edge per node population in SONATA order."""
+    named_inner = {f"{name}__{name}__chemical": circuit for name, circuit in circuits.items()}
+    projections = []
+    for edge in edges:
+        circuit = named_inner.get(edge.location.population)
+        if (
+            circuit is None
+            and edge.file_source == edge.file_target
+            and edge.connection_type in {ConnectionTypes.Synaptic, ConnectionTypes.PointProcess}
+        ):
+            circuit = circuits.get(edge.file_source)
+        if circuit is not None and circuit.inner_edge is None:
+            circuit.inner_edge = edge
+        else:
+            projections.append(edge)
+    return projections
+
+
+class _SonataLoader:
+    """Short-lived adapter for libsonata and the expanded network metadata."""
 
     def __init__(self, sim_config: libsonata.SimulationConfig):
-        """Initialize SonataConfig from a SimulationConfig instance.
-
-        Args:
-            sim_config: A ``libsonata.SimulationConfig`` instance.
-        """
         self._sim_conf = sim_config
-        self._circuit_conf = libsonata.CircuitConfig.from_file(self._sim_conf.network)
+        self._circuit_conf = libsonata.CircuitConfig.from_file(sim_config.network)
         self._networks = json.loads(self._circuit_conf.expanded_json)["networks"]
-        self._circuits = self._extract_circuits_info()
 
-    @property
-    def beta_features(self):
-        return self._sim_conf.beta_features
-
-    @property
-    def parsedRun(self):
+    def load_run(self):
         return RunConfig(
             tstop=self._sim_conf.run.tstop,
             dt=self._sim_conf.run.dt,
             base_seed=self._sim_conf.run.random_seed,
             spike_threshold=self._sim_conf.run.spike_threshold,
-            second_order=self._sim_conf.run.integration_method,
+            second_order=int(self._sim_conf.run.integration_method),
             stimulus_seed=self._sim_conf.run.stimulus_seed,
             ionchannel_seed=self._sim_conf.run.ionchannel_seed,
             minis_seed=self._sim_conf.run.minis_seed,
@@ -184,19 +178,11 @@ class SonataConfig:
             simulator=self._sim_conf.target_simulator,
             population_name=None,
             nodeset_name=self._sim_conf.node_set,
-            celsius=self._sim_conf.conditions.celsius,
-            v_init=self._sim_conf.conditions.v_init,
-            extracellular_calcium=self._sim_conf.conditions.extracellular_calcium,
-            spike_location=self._sim_conf.conditions.spike_location,
             compartment_sets_file=self._sim_conf.compartment_sets_file,
         )
 
-    @property
-    def parsedConditions(self):
-        return self._sim_conf.conditions
-
-    def _extract_circuits_info(self) -> dict[str, NodePopulationConfig]:  # ruff: ignore[complex-structure]
-        """Normalize node populations, preserving the current inner-edge selection."""
+    def load_node_populations(self) -> dict[str, NodePopulationConfig]:
+        """Normalize node populations in SONATA order."""
         simulation_nodeset_name = self._sim_conf.node_set or ""
         if not simulation_nodeset_name:
             logging.warning("Simulating all populations from all node files...")
@@ -207,10 +193,8 @@ class SonataConfig:
             if not os.path.isabs(nodes_file):
                 nodes_file = os.path.join(os.path.dirname(self._sim_conf.network), nodes_file)
             circuit_config = NodePopulationConfig(
-                name=node_pop_name,
                 location=PopulationLocation(nodes_file, node_pop_name),
-                population_name=node_pop_name,
-                nodeset_name=simulation_nodeset_name,
+                target=PopulationTarget(simulation_nodeset_name, node_pop_name),
                 population_type=population_info.get("type"),
             )
             node_prop = self._circuit_conf.node_population_properties(node_pop_name)
@@ -226,32 +210,6 @@ class SonataConfig:
                 elif "h5v1" in node_prop.alternate_morphology_formats:
                     circuit_config.morphologies_dir = node_prop.alternate_morphology_formats["h5v1"]
                     circuit_config.morphology_format = "h5"
-            # Find inner connectivity
-            # NOTE: Inner connectivity is a special kind of projection, and represents the circuit
-            # default set of connections. Even though nowadays we can potentially consider
-            # all connectivity as projections, under certain circuitry, like NGV, order matters and
-            # therefore we keep inner connectivity to ensure they are created in the same order,
-            # respecting engine precedence
-            for edge_config in network.get("edges") or []:
-                if circuit_config.inner_edge is not None:
-                    break  # Already found
-
-                for edge_pop_name in edge_config["populations"]:
-                    edge_storage = self._circuit_conf.edge_population(edge_pop_name)
-                    edge_type = self._circuit_conf.edge_population_properties(edge_pop_name).type
-                    inner_pop_name = f"{node_pop_name}__{node_pop_name}__chemical"
-                    if edge_pop_name == inner_pop_name or (
-                        edge_storage.source == edge_storage.target == node_pop_name
-                        and edge_type in {"chemical", "point_process"}
-                    ):
-                        edges_file = edge_config["edges_file"]
-                        if not os.path.isabs(edges_file):
-                            edges_file = os.path.join(
-                                os.path.dirname(self._sim_conf.network), edges_file
-                            )
-                        circuit_config.inner_edge = PopulationLocation(edges_file, edge_pop_name)
-                        break
-
             logging.debug("Circuit config for node pop '%s': %s", node_pop_name, circuit_config)
             return circuit_config
 
@@ -262,12 +220,8 @@ class SonataConfig:
             if pop_info.get("type") != "vasculature"
         }
 
-    @property
-    def Circuit(self):
-        return self._circuits
-
-    @property
-    def parsedProjections(self):
+    def iter_edges(self):
+        """Normalize each edge once, in SONATA file/population order."""
         projection_type_convert = {
             "chemical": ConnectionTypes.Synaptic,
             "electrical": ConnectionTypes.GapJunction,
@@ -277,10 +231,14 @@ class SonataConfig:
             "point_process": ConnectionTypes.PointProcess,
             "Exp2Syn_synapse": ConnectionTypes.Exp2Syn,
         }
-        internal_edge_pops = {c_conf.inner_edge for c_conf in self._circuits.values()}
-        projections = {}
 
         networks = self._networks
+        vasculature = [
+            name
+            for nodes in networks["nodes"]
+            for name, info in nodes["populations"].items()
+            if info.get("type") == "vasculature"
+        ]
         for edge_config in networks.get("edges") or []:
             for edge_pop_name, edge_pop_config in edge_config["populations"].items():
                 edge_pop = self._circuit_conf.edge_population(edge_pop_name)
@@ -294,52 +252,35 @@ class SonataConfig:
                 if not os.path.isabs(edges_file):
                     edges_file = os.path.join(os.path.dirname(self._sim_conf.network), edges_file)
 
-                # skip inner connectivity populations
-                edge_pop_path = PopulationLocation(edges_file, edge_pop_name)
-                if edge_pop_path in internal_edge_pops:
-                    continue
+                edge_location = PopulationLocation(edges_file, edge_pop_name)
 
-                projection = EdgePopulationConfig(
-                    location=edge_pop_path,
-                    source=edge_pop.source,
-                    destination=edge_pop.target,
-                    connection_type=projection_type_convert[pop_type],
+                kind = projection_type_convert[pop_type]
+                source, destination = edge_pop.source, edge_pop.target
+                vasculature_path = None
+                if kind == ConnectionTypes.NeuroGlial:
+                    source, destination = destination, source
+                elif kind == ConnectionTypes.GlioVascular and vasculature:
+                    assert len(vasculature) == 1
+                    vasculature_path = self._circuit_conf.node_population_properties(
+                        vasculature[0]
+                    ).elements_path
+                yield EdgePopulationConfig(
+                    location=edge_location,
+                    source=source,
+                    destination=destination,
+                    connection_type=kind,
                     file_source=edge_pop.source,
                     file_target=edge_pop.target,
+                    vasculature_path=vasculature_path,
                 )
-                # Reverse projection direction for Astrocyte projection: from neurons to astrocytes
-                if projection.connection_type == ConnectionTypes.NeuroGlial:
-                    projection.source, projection.destination = (
-                        projection.destination,
-                        projection.source,
-                    )
-                elif projection.connection_type == ConnectionTypes.GlioVascular:
-                    vasculature_popnames = [
-                        name
-                        for node_info in networks["nodes"]
-                        for name, pop_info in node_info["populations"].items()
-                        if pop_info.get("type") == "vasculature"
-                    ]
-                    if vasculature_popnames:
-                        assert len(vasculature_popnames) == 1
-                        projection.vasculature_path = self._circuit_conf.node_population_properties(
-                            vasculature_popnames[0]
-                        ).elements_path
 
-                proj_name = f"{edge_pop_name}__{edge_pop.source}-{edge_pop.target}"
-                projections[proj_name] = projection
-
-        return projections
-
-    @property
-    def parsedConnects(self):
+    def load_connection_overrides(self):
         return [
             ConnectionOverride.from_libsonata(libsonata_conn)
             for libsonata_conn in self._sim_conf.connection_overrides()
         ]
 
-    @property
-    def parsedStimuli(self) -> list:
+    def load_stimuli(self) -> list:
         """Read the inputs information parsed by libsonata,
         and convert them to the internal parameters used by StimulusManager
         """
@@ -393,18 +334,13 @@ class SonataConfig:
 
         return stimuli
 
-    @property
-    def parsedReports(self):
+    def load_reports(self):
         # Sorted, since libsonata lists the names as a set, which each process iterates in its own
         # order. Every rank has to see the same one: each lays out its cells' LFP electrode factors
         # in this order, for CoreNEURON to read in the order of report.conf, written by rank 0.
         return {
             name: self._sim_conf.report(name) for name in sorted(self._sim_conf.list_report_names)
         }
-
-    @property
-    def parsedModifications(self):
-        return self._sim_conf.conditions.modifications()
 
     @staticmethod
     def _adapt_libsonata_fields(rep):

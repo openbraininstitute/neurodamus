@@ -20,7 +20,8 @@ CONFIG_FILE = str(SIM_DIR / "simulation_config.json")
 def get_edges_data(create_tmp_simulation_config_file):
     """ Convenience function to extract some basic info about the circuit """
     n = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
-    edges_file, edge_pop = SimConfig.sonata_circuits["RingB"].nrnPath.split(":")
+    location = SimConfig.settings.circuits["RingB"].inner_edge.location
+    edges_file, edge_pop = location.file, location.population
     edge_storage = libsonata.EdgeStorage(edges_file)
     edges = edge_storage.open_population(edge_pop)
     sgid, tgid = 0, 1

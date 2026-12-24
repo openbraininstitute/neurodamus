@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess  # ruff: ignore[suspicious-subprocess-import]
 import weakref
 from bisect import bisect_left
-from enum import EnumMeta, IntEnum
+from enum import IntEnum
 
 import numpy as np
 
@@ -81,75 +81,6 @@ def docopt_sanitize(docopt_opts):
 class WeakList(list):  # ruff: ignore[subclass-builtin]
     def append(self, item):
         list.append(self, weakref.ref(item, self.remove))
-
-
-class ConfigT:
-    """Base class for configurations.
-
-    This class serves as a base for set of configurations.
-    By inheriting and setting several class-level attributes, instances will
-    be able to initialize from kwargs and dictionaries with the same keys,
-    effectively working as validators of fields with default values.
-    Furthermore, for validation of values, the attributes may be Enums.
-
-    ::\n
-     class RunConfig(ConfigT):
-        # NOTE: Enum fields: the FIRST value is the default
-        mode = Enum("Mode", "BUILD_SIMULATE BUILD_ONLY")
-        model_path = None
-    """
-
-    class _ConfigFlag:
-        """A lightweith internal class to create flags"""
-
-        __slots__ = ()
-
-    REQUIRED = _ConfigFlag()
-
-    def __init__(self, opt_dict=None, **opts):
-        opt_dict = opt_dict or {}
-        opt_dict.update(opts)
-        self._init(self, opt_dict)
-
-    @classmethod
-    def _init(cls, obj, opts):
-        for name, value in opts.items():
-            if value is not None and not name.startswith("_") and hasattr(obj, name):
-                default = getattr(obj, name)
-                if type(default) is EnumMeta:
-                    value = default[value]  # enum as validator
-                setattr(obj, name, value)
-
-        for name, value in cls.__dict__.items():
-            if name not in obj.__dict__ and (value is cls.REQUIRED or type(value) is EnumMeta):
-                raise ValueError(f"Config field {name} is mandatory")
-
-        obj._all = opts
-
-    # dict interface for compat
-    def __setitem__(self, name, value):
-        self._all[name] = value
-
-    def __getitem__(self, name):
-        return self._all[name]
-
-    def get(self, *args):
-        return self._all.get(*args)
-
-    def __contains__(self, name):
-        return name in self._all
-
-    all = property(lambda self: self._all)
-
-    def as_dict(self, subset=None, excludes=()):
-        return {
-            key: val
-            for key, val in vars(self).items()
-            if val is not None
-            and not key.startswith("_")
-            and key not in excludes
-            and (subset is None or key in subset)
-        }
 
 
 def bin_search(container, key, keyf=None):
