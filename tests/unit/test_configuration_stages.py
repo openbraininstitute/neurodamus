@@ -1,6 +1,9 @@
 """Regression tests for configuration/runtime boundaries and repeated runs."""
 
 import json
+import subprocess
+import sys
+from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
 
 import libsonata
@@ -8,8 +11,10 @@ import pytest
 
 from tests.conftest import RINGTEST_DIR
 
+from neurodamus import apply_cli_overrides, resolve_simulation_config
 from neurodamus.core import NeuronWrapper as Nd
-from neurodamus.core.configuration import CliOptions, ConfigurationError, SimulationConfig
+from neurodamus.core.configuration import ConfigurationError
+from neurodamus.core.simulation_runtime import SimulationRuntime
 from neurodamus.io.sonata_config import load_simulation_config
 from neurodamus.node import Node
 
@@ -36,6 +41,43 @@ def test_loading_does_not_initialize_neuron(monkeypatch):
     assert loaded.circuits["RingA"].engine is None
 
 
+@pytest.mark.parametrize("simulator", ["NEURON", "CORENEURON"])
+def test_resolve_and_plan_without_simulator(tmp_path, simulator):
+    # pytest fixtures and other tests can already have initialized NEURON.
+    program = """
+import logging
+import sys
+from pathlib import Path
+import libsonata
+from neurodamus.core import MPI, NeuronWrapper
+from neurodamus.core.configuration import resolve_simulation_config
+from neurodamus.core.simulation_runtime import SimulationRuntime
+
+path = Path(sys.argv[1])
+options = {"simulator": sys.argv[2], "output_path": str(Path.cwd() / "output")}
+handlers = list(logging.root.handlers)
+for source in (path, libsonata.SimulationConfig.from_file(str(path))):
+    config = resolve_simulation_config(source, options)
+    assert config.settings.run.simulator.name == sys.argv[2]
+    assert config.settings.run.output_root == options["output_path"]
+    assert config.settings.circuits["RingA"].engine.__name__ == "METypeEngine"
+    plan = config.connectivity_plan()
+    assert [step.circuit.name for step in plan.inner] == ["RingA", "RingB"]
+    assert plan.projections
+    runtime = SimulationRuntime(config)
+    assert runtime.pc is runtime.rng_info is None
+    assert "neuron" not in sys.modules
+    assert MPI._pc is None and NeuronWrapper._h is None
+    assert logging.root.handlers == handlers
+"""
+    subprocess.run(
+        [sys.executable, "-c", program, str(RINGTEST_DIR / "simulation_config.json"), simulator],
+        check=True,
+        cwd=tmp_path,
+    )
+    assert not list(tmp_path.iterdir())
+
+
 def test_invalid_configuration_does_not_initialize_neuron(monkeypatch):
     monkeypatch.setattr(type(Nd), "init", lambda _self, **_kwargs: pytest.fail("early init"))
     with pytest.raises(ConfigurationError, match="only compatible with CoreNEURON"):
@@ -43,11 +85,12 @@ def test_invalid_configuration_does_not_initialize_neuron(monkeypatch):
 
 
 def test_successive_initializations_restore_settings_and_globals(tmp_path):
-    config = SimulationConfig(simulation(), {})
+    config = resolve_simulation_config(simulation(), {})
+    previous_runtime = SimulationRuntime(config)
+    previous_runtime.initialize()
     original = Nd.init_depleted_ProbAMPANMDA_EMS
-    previous_runtime = config.runtime
     previous_runtime.cell_requirements["A"] = {"property"}
-    config = SimulationConfig(
+    config = resolve_simulation_config(
         simulation(
             conditions={
                 "randomize_gaba_rise_time": True,
@@ -56,25 +99,32 @@ def test_successive_initializations_restore_settings_and_globals(tmp_path):
         ),
         {"dry_run": True, "output_path": str(tmp_path)},
     )
-    assert config.runtime is not previous_runtime
-    assert config.runtime.cell_requirements == {}
+    runtime = SimulationRuntime(config)
+    assert runtime is not previous_runtime
+    assert runtime.cell_requirements == {}
     assert config.settings.run.output_root == str(tmp_path)
     assert config.cli_options.dry_run
+    assert Nd.init_depleted_ProbAMPANMDA_EMS == original
+    runtime.initialize()
+    with pytest.raises(RuntimeError, match="already initialized"):
+        runtime.initialize()
     assert Nd.init_depleted_ProbAMPANMDA_EMS == (not bool(original))
     assert Nd.h.randomize_Gaba_risetime == "True"
-    config = SimulationConfig(simulation(), {})
+    config = resolve_simulation_config(simulation(), {})
     assert not config.cli_options.dry_run
     assert config.settings.run.output_root != str(tmp_path)
+    assert Nd.h.randomize_Gaba_risetime == "True"
+    SimulationRuntime(config).initialize()
     assert Nd.init_depleted_ProbAMPANMDA_EMS == original
     assert Nd.h.randomize_Gaba_risetime == "False"
-    assert config.runtime.default_neuron_dt == pytest.approx(0.025)
+    assert config.execution.default_neuron_dt == pytest.approx(0.025)
 
 
 def test_nodes_own_distinct_settings_and_managers(tmp_path):
     first = Node(simulation(), {"output_path": str(tmp_path / "first")})
     second = Node(simulation(), {"output_path": str(tmp_path / "second")})
     assert first.config is not second.config
-    assert first.config.runtime is not second.config.runtime
+    assert first.config.execution is not second.config.execution
     assert first.core_config.output_root == str(tmp_path / "first")
     assert second.core_config.output_root == str(tmp_path / "second")
     assert first.target_manager.config is first.config
@@ -83,12 +133,59 @@ def test_nodes_own_distinct_settings_and_managers(tmp_path):
     assert second.config.settings.circuits["RingA"].target.nodeset_name == "Mosaic"
 
 
-def test_cli_options_have_one_representation():
-    options = CliOptions(output_path="first")
-    options.output_path = "second"
-    assert vars(options)["output_path"] == "second"
-    assert "_all" not in vars(options)
-    assert "anything" in options.restrict_features
+def test_cli_overrides_return_frozen_snapshots(tmp_path):
+    base = resolve_simulation_config(simulation(), {"dry_run": True, "keep_axon": True})
+    original_output = base.settings.run.output_root
+    overrides = {
+        "output_path": str(tmp_path),
+        "simulator": "CORENEURON",
+        "dry_run": False,
+        "report_buffer_size": 64,
+        "restrict_node_populations": ["RingA"],
+    }
+    updated = apply_cli_overrides(base, overrides)
+    assert type(updated) is type(base)
+    assert updated is not base
+    assert base.use_neuron
+    assert updated.use_coreneuron
+    assert base.cli_options.dry_run
+    assert not updated.cli_options.dry_run
+    assert updated.cli_options.keep_axon
+    assert updated.execution.report_buffer_size == 64
+    assert updated.settings.run.output_root == str(tmp_path)
+    assert base.settings.run.output_root == original_output
+    assert "anything" in base.cli_options.restrict_features
+    overrides["restrict_node_populations"].append("RingB")
+    assert updated.cli_options.restrict_node_populations == {"RingA"}
+    with pytest.raises(FrozenInstanceError):
+        updated.cli_options.dry_run = True
+    with pytest.raises(FrozenInstanceError):
+        updated.settings.run.output_root = "changed"
+    with pytest.raises(FrozenInstanceError):
+        updated.execution.report_buffer_size = 2
+    with pytest.raises(FrozenInstanceError):
+        updated.settings = base.settings
+    with pytest.raises(ConfigurationError, match="Report buffer size"):
+        apply_cli_overrides(updated, {"report_buffer_size": 0, "keep_axon": False})
+    assert updated.settings.circuits["RingA"].detailed_axon
+    chained = apply_cli_overrides(updated, {"keep_axon": False, "simulator": "NEURON"})
+    assert chained.use_neuron
+    assert not chained.execution.delete_corenrn_data
+    assert not chained.settings.circuits["RingA"].detailed_axon
+    assert updated.settings.circuits["RingA"].detailed_axon
+    assert chained.execution.report_buffer_size == 64
+
+
+def test_node_accepts_snapshot_without_mutating_it(tmp_path):
+    base = resolve_simulation_config(simulation(), {"keep_axon": True, "use_color": False})
+    node = Node(base, {"output_path": str(tmp_path), "dump_cell_state": "2-4"})
+    assert node.config.settings.run.output_root == str(tmp_path)
+    assert base.settings.run.output_root != str(tmp_path)
+    assert node.config.settings.circuits["RingA"].detailed_axon
+    assert node._dump_cell_state_gids == [2, 3, 4]
+    assert base.cli_options.dump_cell_state is None
+    node.config.settings.circuits["RingA"].target.nodeset_name = "cycle2"
+    assert base.settings.circuits["RingA"].target.nodeset_name == "Mosaic"
 
 
 def test_each_edge_is_normalized_once_and_recurrent_edges_are_not_lost(monkeypatch):

@@ -363,7 +363,7 @@ class NeuroGliaConnManager(ConnectionManagerBase):
                 # set the v-gid (that is actually an synapse id) to the netcon. Useful for
                 # reporting and debugging
                 pc.cell(synapse_gid, netcon)
-                if GlobalConfig.verbosity >= LogLevel.DEBUG:
+                if base_manager.config.cli_options.logging_level >= LogLevel.DEBUG:
                     netcon.record(
                         lambda tgid=conn.tgid, synapse_gid=synapse_gid: print(  # ruff: ignore[print]
                             f"[gid={tgid}] Ustate netcon event. Spiking via v-gid={synapse_gid}"

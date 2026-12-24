@@ -23,7 +23,6 @@ from .core import (
 )
 from .core.configuration import (
     ConfigurationError,
-    GlobalConfig,
     LoadBalanceMode,
     LogLevel,
     MemoryTracker,
@@ -197,7 +196,7 @@ class CellManagerBase(_CellManager):
             load_balancer = None
         if not load_balancer or self.config.cli_options.dry_run:
             gidvec, me_infos, *cell_counts = self._load_nodes(loader_f)
-        elif load_balancer and self.config.runtime.loadbal_mode == LoadBalanceMode.Memory:
+        elif load_balancer and self.config.execution.loadbal_mode == LoadBalanceMode.Memory:
             gidvec, me_infos, *cell_counts = self._load_nodes_balance_mem(
                 loader_f, load_balancer, cycle
             )
@@ -282,7 +281,7 @@ class CellManagerBase(_CellManager):
         logging.info(" > Instantiating cells... (%d in Rank 0)", len(self._local_nodes))
         cell_offset = self._local_nodes.offset
 
-        if GlobalConfig.verbosity >= LogLevel.DEBUG:
+        if self.config.cli_options.logging_level >= LogLevel.DEBUG:
             gid_info_iter = self._local_nodes.iter_cell_info()
         else:
             gid_info_iter = ProgressBar.iter(
@@ -308,7 +307,7 @@ class CellManagerBase(_CellManager):
         logging.info(
             " > Dry run on cells... (%d in Rank 0) based on %s memory",
             len(self._local_nodes),
-            self.config.runtime.memory_tracker.to_string(),
+            self.config.execution.memory_tracker.to_string(),
         )
         cell_offset = self._local_nodes.offset
 
@@ -333,7 +332,7 @@ class CellManagerBase(_CellManager):
                 continue
 
             n_cells = len(cells[:MAX_CELLS])
-            if self.config.runtime.memory_tracker == MemoryTracker.HEAP:
+            if self.config.execution.memory_tracker == MemoryTracker.HEAP:
                 import memray
 
                 tmp_file = Path(f".tmp_{metype}.bin")
@@ -443,8 +442,9 @@ class GlobalCellManager(_CellManager):
     any cell from its global gid
     """
 
-    def __init__(self, config):
-        self.config = config
+    def __init__(self, runtime):
+        self.runtime = runtime
+        self.config = runtime.config
         self._cell_managers = []
         self._pc = Nd.pc
 
@@ -530,7 +530,7 @@ class CellDistributor(CellManagerBase):
     def load_nodes(self, load_balancer=None, **kw):
         """Gets gids from target, splits and returns a GidSet with all metadata"""
         loader_opts = kw.pop("loader_opts", {}).copy()
-        all_cell_requirements = self.config.runtime.cell_requirements
+        all_cell_requirements = self._target_manager.runtime.cell_requirements
         cell_requirements = all_cell_requirements.get(self._population_name)
         loader = cell_readers.load_sonata
         loader_opts["node_population"] = self._population_name  # mandatory in Sonata
@@ -538,7 +538,7 @@ class CellDistributor(CellManagerBase):
         loader_opts["dry_run"] = self.config.cli_options.dry_run
         loader_opts["enable_coord_mapping"] = (
             self.config.cli_options.enable_coord_mapping
-            or self.config.runtime.has_extracellular_stimulus
+            or self.config.execution.has_extracellular_stimulus
         )
         loader_opts["has_extra_data"] = self._sonata_with_extra_attrs
 
@@ -763,7 +763,7 @@ class LoadBalance:
             cell_distributor: the cell distributor object to which we can query
                 the cells to be load balanced
         """
-        mcomplex = MComplexLoadBalancer(cell_distributor.config.runtime.default_neuron_dt)
+        mcomplex = MComplexLoadBalancer(cell_distributor.config.execution.default_neuron_dt)
         try:
             yield
         finally:
@@ -931,7 +931,7 @@ class LoadBalance:
     def select_lb_mode(sim_config, target):
         """A method which selects the load balance mode according to run config"""
         # Check / set load balance mode
-        lb_mode = sim_config.runtime.loadbal_mode
+        lb_mode = sim_config.execution.loadbal_mode
         if lb_mode == LoadBalanceMode.MultiSplit:
             if not sim_config.use_coreneuron:
                 logging.info("Load Balancing ENABLED. Mode: MultiSplit")

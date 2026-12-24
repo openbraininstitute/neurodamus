@@ -52,9 +52,9 @@ class ConnectionOverride:
         )
 
 
-@dataclass
+@dataclass(frozen=True)
 class RunConfig:
-    """Python-side mutable version of SimulationConfig.Run."""
+    """Normalized SONATA run settings."""
 
     tstop: float
     dt: float
@@ -76,7 +76,6 @@ class RunConfig:
     population_name: str | None
     nodeset_name: str
     compartment_sets_file: str
-    enable_reports: bool | None = None  # set in node.py
 
 
 @dataclass
@@ -94,7 +93,7 @@ class EField:
     ramp_down_time: float  # duration during which amplitude ramps down linearly to 0, in ms
 
 
-@dataclass
+@dataclass(frozen=True)
 class LoadedSimulationConfig:
     """Normalized configuration data, before CLI overrides or runtime setup.
 

@@ -7,6 +7,7 @@ It is deeply based on the HOC implementation, therefore providing python modules
 """
 
 from ._metadata import __version__
+from .core.configuration import apply_cli_overrides, resolve_simulation_config
 from .node import Neurodamus, Node
 
-__all__ = ["Neurodamus", "Node", "__version__"]
+__all__ = ["Neurodamus", "Node", "__version__", "apply_cli_overrides", "resolve_simulation_config"]

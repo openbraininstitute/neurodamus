@@ -152,6 +152,7 @@ class CoreNEURONConfig:
 
     def __init__(self, config):
         self.config = config
+        self.datadir = config.coreneuron_datadir_path()
 
     default_cell_permute = 0
     artificial_cell_object = None
@@ -173,17 +174,12 @@ class CoreNEURONConfig:
         We need this file and path for restoring because we cannot recreate it
         from scratch. Only usable when restore exists and is a dir
         """
-        return str(Path(self.config.runtime.restore) / "report.conf")
+        return str(Path(self.config.execution.restore) / "report.conf")
 
     @property
     def output_root(self):
         """Output root from self.config."""
         return self.config.settings.run.output_root
-
-    @property
-    def datadir(self):
-        """Data directory for this run."""
-        return self.config.coreneuron_datadir_path()
 
     @property
     def build_path(self):
@@ -193,7 +189,7 @@ class CoreNEURONConfig:
     @property
     def restore_path(self):
         """Restore root folder"""
-        return self.config.runtime.restore
+        return self.config.execution.restore
 
     # Instantiates the artificial cell object for CoreNEURON
     # This needs to happen only when CoreNEURON simulation is enabled
@@ -211,9 +207,9 @@ class CoreNEURONConfig:
         coreneuron.sim_config = f"{self.sim_config_file}"
         # set build_path only if the user explicitly asked with --save
         # in this way we do not create 1_2.dat and time.dat if not needed
-        if self.config.runtime.save:
+        if self.config.execution.save:
             coreneuron.save_path = self.build_path
-        if self.config.runtime.restore:
+        if self.config.execution.restore:
             coreneuron.restore_path = self.restore_path
 
         # Model is already written to disk by calling pc.nrncore_write()
