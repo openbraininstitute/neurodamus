@@ -7,7 +7,7 @@ import numpy.testing as npt
 import pytest
 
 from neurodamus.core import NeuronWrapper as Nd
-from neurodamus.core.configuration import GlobalConfig, LogLevel, SimConfig
+from neurodamus.core.configuration import GlobalConfig, LogLevel
 from neurodamus.io.sonata_config import ConnectionOverride
 from neurodamus.io.synapse_reader import SynapseParameters
 from neurodamus.node import Node
@@ -37,7 +37,7 @@ def test_synapses_params():
         modoverride= "GluSynapse",
         weight=conn_weight,
     )
-    SimConfig.settings.connections.append(CONN_plast)
+    n.config.settings.connections.append(CONN_plast)
     # init_I_E
     CONN_i2e = ConnectionOverride(
         name="init_I_E",
@@ -45,7 +45,7 @@ def test_synapses_params():
         destination="post_L5_PC",
         weight=conn_weight,
     )
-    SimConfig.settings.connections.append(CONN_i2e)
+    n.config.settings.connections.append(CONN_i2e)
 
     # setup sim
     n.load_targets()
@@ -54,7 +54,7 @@ def test_synapses_params():
 
     # init
     for syn_manager in n._circuits.all_synapse_managers():
-        syn_manager.finalize(n._run_conf.base_seed)
+        syn_manager.finalize(n.config.settings.run.base_seed)
     n.sim_init()
 
     # 1) get synapse parameters from libsonata
@@ -86,7 +86,7 @@ def test_synapses_params():
         "gmax_NMDA",
     ]
 
-    location = n._sonata_circuits[pop1].inner_edge.location
+    location = n.config.settings.circuits[pop1].inner_edge.location
     edges_file, edge_pop = location.file, location.population
     storage = libsonata.EdgeStorage(edges_file)
     edge_pop = storage.open_population(edge_pop)
@@ -119,7 +119,7 @@ def test_synapses_params():
 
     for df in dfs.values():
         tmp = wrapU(df["u_syn"], df["u_hill_coefficient"])
-        SynapseParameters._patch_scale_U_param(tmp, SimConfig.settings.conditions.extracellular_calcium, [])
+        SynapseParameters._patch_scale_U_param(tmp, n.config.settings.conditions.extracellular_calcium, [])
         df["u_syn"] = tmp.U
 
     # 2) get values from NEURON

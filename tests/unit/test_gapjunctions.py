@@ -8,7 +8,6 @@ import pickle
 from ..conftest import RINGTEST_DIR
 from neurodamus import Neurodamus
 from neurodamus.connection_manager import SynapseRuleManager
-from neurodamus.core.configuration import SimConfig
 from neurodamus.gap_junction import GapJunctionManager
 from pathlib import Path
 
@@ -119,7 +118,7 @@ def test_gap_junction_corrections(capsys, create_tmp_simulation_config_file):
 
     nd = Neurodamus(create_tmp_simulation_config_file)
 
-    assert SimConfig.settings.beta_features == {
+    assert nd.config.settings.beta_features == {
         "gapjunction_target_population": "RingC",
         "deterministic_stoch": True,
         "procedure_type": "validation_sim",
@@ -155,7 +154,7 @@ def test_gap_junction_corrections(capsys, create_tmp_simulation_config_file):
 
     # Assert simulation went well, no need to save holding currents for validation_sim
     nd.run()
-    assert not (Path(SimConfig.settings.run.output_root) / "gap_junction_seclamps").exists()
+    assert not (Path(nd.config.settings.run.output_root) / "gap_junction_seclamps").exists()
 
 
 @pytest.mark.parametrize(
@@ -185,7 +184,7 @@ def test_gap_junction_corrections_find_holding_current(capsys, create_tmp_simula
     """
 
     nd = Neurodamus(create_tmp_simulation_config_file)
-    assert SimConfig.settings.beta_features == {
+    assert nd.config.settings.beta_features == {
         "gapjunction_target_population": "RingC",
         "remove_channels": "all",
         "procedure_type": "find_holding_current",
@@ -219,7 +218,7 @@ def test_gap_junction_corrections_find_holding_current(capsys, create_tmp_simula
     assert ref.match(captured.out)
 
     # checked saved holding current data
-    outfile = Path(SimConfig.settings.run.output_root) / "gap_junction_seclamps/data_for_host_0.p"
+    outfile = Path(nd.config.settings.run.output_root) / "gap_junction_seclamps/data_for_host_0.p"
     assert outfile.exists()
     with open(outfile, "rb") as f:
         data = pickle.load(f)

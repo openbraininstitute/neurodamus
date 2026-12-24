@@ -1,5 +1,5 @@
 from neurodamus.node import Node
-from neurodamus.core.configuration import GlobalConfig, SimConfig, LogLevel
+from neurodamus.core.configuration import GlobalConfig, LogLevel
 from pathlib import Path
 
 SIM_DIR = Path(__file__).parent.parent.absolute() / "simulations" / "sscx-v7-plasticity"
@@ -28,7 +28,7 @@ def test_input_resistance():
         "Name": "relativeOU",
         "Target": "L5_5cells"
     }
-    SimConfig.settings.stimuli.append(STIM_relativeOU)
+    n.config.settings.stimuli.append(STIM_relativeOU)
 
     # setup sim
     n.load_targets()
@@ -50,7 +50,7 @@ def test_input_resistance():
 
     # manually finalize synapse managers (otherwise netcons are not created)
     for syn_manager in n._circuits.all_synapse_managers():
-        syn_manager.finalize(n._run_conf.base_seed)
+        syn_manager.finalize(n.config.settings.run.base_seed)
     n.sim_init()
     n.solve()
 
@@ -83,7 +83,7 @@ def test_input_resistance_2():
         "Name": "relativeSN",
         "Target": "L5_5cells"
     }
-    SimConfig.settings.stimuli.append(STIM_relativeSN)
+    n.config.settings.stimuli.append(STIM_relativeSN)
 
     # setup sim
     n.load_targets()
@@ -92,7 +92,7 @@ def test_input_resistance_2():
     n.enable_stimulus()
     # manually finalize synapse managers (otherwise netcons are not created)
     for syn_manager in n._circuits.all_synapse_managers():
-        syn_manager.finalize(n._run_conf.base_seed)
+        syn_manager.finalize(n.config.settings.run.base_seed)
     n.sim_init()
     n.solve()
 

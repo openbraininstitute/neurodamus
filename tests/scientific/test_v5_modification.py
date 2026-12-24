@@ -2,7 +2,7 @@ from pathlib import Path
 import pytest
 from neurodamus.utils.logging import log_verbose
 from neurodamus.core import NeuronWrapper as Nd
-from neurodamus.core.configuration import GlobalConfig, LogLevel, SimConfig
+from neurodamus.core.configuration import GlobalConfig, LogLevel
 from neurodamus.node import Node
 
 

@@ -9,8 +9,6 @@ import neurodamus
 from ..conftest import RINGTEST_DIR
 from neurodamus import Neurodamus
 from neurodamus.core import NeuronWrapper as Nd
-from neurodamus.core.configuration import SimConfig
-from neurodamus.core.coreneuron_configuration import CoreConfig
 from neurodamus.utils.dump_cellstate import dump_cellstate
 
 
@@ -40,7 +38,7 @@ def check_cell(cell):
 ], indirect=True)
 def test_dump_RingB_2cells(create_tmp_simulation_config_file):
     n = neurodamus.Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
-    location = SimConfig.settings.circuits["RingB"].inner_edge.location
+    location = n.config.settings.circuits["RingB"].inner_edge.location
     edges_file, edge_pop = location.file, location.population
     edge_storage = EdgeStorage(edges_file)
     edges = edge_storage.open_population(edge_pop)
@@ -56,10 +54,10 @@ def test_dump_RingB_2cells(create_tmp_simulation_config_file):
             utils.check_synapse(syn, edges, selection)
 
         nclist = Nd.cvode.netconlist(n._pc.gid2cell(sgid), cell, "")
-        utils.check_netcons(sgid, nclist, edges, selection)
+        utils.check_netcons(n.config, sgid, nclist, edges, selection)
 
-    if SimConfig.use_coreneuron:
-        utils.check_directory(CoreConfig.datadir)
+    if n.config.use_coreneuron:
+        utils.check_directory(n.core_config.datadir)
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [
@@ -111,11 +109,11 @@ def test_dump_RingA_RingB(create_tmp_simulation_config_file):
         selection = edges.afferent_edges(t_rawgid)
 
         nclist = Nd.cvode.netconlist(n._pc.gid2cell(sgid), cell, "")
-        utils.check_netcons(sgid, nclist, edges, selection)
+        utils.check_netcons(n.config, sgid, nclist, edges, selection)
         utils.check_synapses(nclist, edges, selection)
 
-    if SimConfig.use_coreneuron:
-        utils.check_directory(CoreConfig.datadir)
+    if n.config.use_coreneuron:
+        utils.check_directory(n.core_config.datadir)
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [
@@ -131,7 +129,7 @@ def test_coreneuron(create_tmp_simulation_config_file):
     n = neurodamus.Neurodamus(create_tmp_simulation_config_file, disable_reports=True,
                    coreneuron_direct_mode=True, keep_build=True)
     n.run()
-    coreneuron_data = Path(CoreConfig.datadir)
+    coreneuron_data = Path(n.core_config.datadir)
     assert coreneuron_data.is_dir() and not any(coreneuron_data.iterdir()), (
         f"{coreneuron_data} should be empty."
     )
@@ -196,7 +194,7 @@ def test_enable_soma_stimulation(create_tmp_simulation_config_file):
 def test_condition_extracellular_calcium_applies_uhill_patch(create_tmp_simulation_config_file):
     """Configuring extracellular calcium condition updates `Use` for chemical synapses."""
     n = Neurodamus(create_tmp_simulation_config_file)
-    assert SimConfig.settings.conditions.extracellular_calcium == 1.2
+    assert n.config.settings.conditions.extracellular_calcium == 1.2
 
     cellref = n.circuits.get_node_manager("RingA").get_cellref(gid=1)
     # 16 is the `Use` for gid 1; since ringtest does not have

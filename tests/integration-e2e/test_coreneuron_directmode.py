@@ -4,8 +4,6 @@ import pytest
 from pathlib import Path
 from neurodamus import Neurodamus
 from libsonata import SpikeReader, ElementReportReader
-from neurodamus.core.coreneuron_configuration import CoreConfig
-from neurodamus.core.configuration import SimConfig
 from ..utils import ReportReader
 
 from ..conftest import V5_SONATA
@@ -25,12 +23,12 @@ def test_coreneuron_no_write_model(create_tmp_simulation_config_file):
 
     nd = Neurodamus(tmp_file, keep_build=True, coreneuron_direct_mode=True)
     nd.run()
-    coreneuron_data = Path(CoreConfig.datadir)
+    coreneuron_data = Path(nd.core_config.datadir)
     assert coreneuron_data.is_dir() and not any(coreneuron_data.iterdir()), (
         f"{coreneuron_data} should be empty."
     )
 
-    spikes_path = Path(SimConfig.settings.run.output_root) / nd._run_conf.spikes_file
+    spikes_path = Path(nd.config.settings.run.output_root) / nd.config.settings.run.spikes_file
     spikes_reader = SpikeReader(spikes_path)
     pop_A = spikes_reader["NodeA"]
     spike_dict = pop_A.get_dict()
@@ -38,8 +36,8 @@ def test_coreneuron_no_write_model(create_tmp_simulation_config_file):
                                                                 4.2, 5.5, 7., 7.4, 8.6]))
     npt.assert_allclose(spike_dict["node_ids"][:10], np.array([0, 1, 2, 0, 1, 2, 0, 0, 1, 2]))
 
-    soma_file = Path(SimConfig.settings.reports["soma_report"].file_name).name
-    soma_path = Path(SimConfig.settings.run.output_root) / soma_file
+    soma_file = Path(nd.config.settings.reports["soma_report"].file_name).name
+    soma_path = Path(nd.config.settings.run.output_root) / soma_file
     soma_reader = ElementReportReader(soma_path)
     soma_A = soma_reader["NodeA"]
     soma_B = soma_reader["NodeB"]
@@ -235,7 +233,7 @@ def test_reports_direct_mode_vs_reference(create_tmp_simulation_config_file):
     Test coreneuron direct mode run vs reference files.
     """
     nd = Neurodamus(create_tmp_simulation_config_file, coreneuron_direct_mode=True)
-    output_dir = Path(SimConfig.settings.run.output_root)
+    output_dir = Path(nd.config.settings.run.output_root)
     reference_dir = V5_SONATA / "reference" / "reports"
 
     nd.run()

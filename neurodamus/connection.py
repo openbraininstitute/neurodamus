@@ -8,7 +8,7 @@ from enum import Enum
 import numpy as np
 
 from .core import NeuronWrapper as Nd
-from .core.configuration import ConfigurationError, GlobalConfig, SimConfig
+from .core.configuration import ConfigurationError, GlobalConfig
 from .utils import compat
 from .utils.logging import log_all
 from .utils.pyutils import append_recarray
@@ -370,6 +370,7 @@ class Connection(ConnectionBase):
         *,
         replay_mode=ReplayMode.AS_REQUIRED,
         attach_src_cell=True,
+        config,
     ):
         """When all parameters are set, create synapses and netcons
 
@@ -398,10 +399,12 @@ class Connection(ConnectionBase):
             # syn_obj.verboseLevel = self.tgid  # debugging purposes
 
             if attach_src_cell:
-                self._attach_source_cell(syn_obj, syn_params)
+                self._attach_source_cell(syn_obj, syn_params, config.settings.run.spike_threshold)
 
             if self._spont_minis is not None:
-                self._spont_minis.create_on(self, sec, x, syn_obj, syn_params, base_seed)
+                self._spont_minis.create_on(
+                    self, sec, x, syn_obj, syn_params, base_seed, config.use_neuron
+                )
 
             if self._replay is not None:
                 self._replay.create_on(self, sec, syn_obj, syn_params)
@@ -456,13 +459,13 @@ class Connection(ConnectionBase):
             self._delay_vec = Nd.Vector(total_delays).index(self._delay_vec, sort_indx)
             self._delayweight_vec = Nd.Vector(total_delays).index(self._delayweight_vec, sort_indx)
 
-    def _attach_source_cell(self, syn_obj, syn_params):
+    def _attach_source_cell(self, syn_obj, syn_params, spike_threshold):
         # See `neurodamus-core.Connection` for explanation. Also pc.gid_connect
         nc = self._pc.gid_connect(self.sgid, syn_obj)
         self.netcon_set_type(nc, syn_obj, NetConType.NC_PRESYN)
         nc.delay = self.syndelay_override or syn_params.delay
         nc.weight[0] = syn_params.weight * self.weight_factor
-        nc.threshold = SimConfig.settings.run.spike_threshold
+        nc.threshold = spike_threshold
         self._netcons.append(nc)
         return nc
 
@@ -682,7 +685,9 @@ class SpontMinis(ArtificialStim):
     def has_data(self):
         return self.rate_vec is not None
 
-    def create_on(self, conn, sec, position, syn_obj, syn_params, _base_seed, _rate_vec=None):
+    def create_on(
+        self, conn, sec, position, syn_obj, syn_params, _base_seed, use_neuron, _rate_vec=None
+    ):
         """Inserts a SpontMini stim into the given synapse"""
         rate_vec = _rate_vec or self.rate_vec  # allow override (private API)
         if GlobalConfig.debug_conn in ([conn.tgid], [conn.sgid, conn.tgid]):
@@ -699,7 +704,7 @@ class SpontMinis(ArtificialStim):
         ips.setRate(rate_vec)
         # In Neuron we can limit the duration of the Minis since InhPoissonStim's are
         # recreated on restore. CoreNeuron reuses them and we dont know final duration
-        if SimConfig.use_neuron:
+        if use_neuron:
             ips.duration = Nd.tstop
 
         # A simple NetCon will do, as the synapse and cell are local.

@@ -6,7 +6,7 @@ import logging
 import os
 from contextlib import contextmanager
 
-from .configuration import GlobalConfig, SimConfig
+from .configuration import GlobalConfig
 from neurodamus.utils.version import GitVersion
 
 
@@ -129,22 +129,22 @@ Neuron = _Neuron()
 class MComplexLoadBalancer:
     """Wrapper of the load balance Hoc Module with mcomplex."""
 
-    def __init__(self, force_regenerate=False):
+    def __init__(self, default_dt, *, force_regenerate=False):
         # Can we use an existing mcomplex.dat?
         if force_regenerate or not os.path.isfile("mcomplex.dat"):
             logging.info("Generating mcomplex.dat...")
-            self._create_mcomplex()
+            self._create_mcomplex(default_dt)
         else:
             logging.info("Using existing mcomplex.dat")
         self._lb = Neuron.h.LoadBalance()
         self._lb.read_mcomplex()
 
     @staticmethod
-    def _create_mcomplex():
+    def _create_mcomplex(default_dt):
         # Save the dt of the simulation and set the dt for calculating the ExperimentalMechComplex
         # to the default value of 0.025
         prev_dt = Neuron.h.dt
-        Neuron.h.dt = SimConfig.runtime.default_neuron_dt
+        Neuron.h.dt = default_dt
         # ExperimentalMechComplex is a complex routine changing many state vars, and cant be reused
         # Therefore here we create a temporary LoadBalance obj
         lb = Neuron.h.LoadBalance()

@@ -9,7 +9,7 @@ import pytest
 from tests.conftest import RINGTEST_DIR
 
 from neurodamus.core import NeuronWrapper as Nd
-from neurodamus.core.configuration import CliOptions, ConfigurationError, SimConfig
+from neurodamus.core.configuration import CliOptions, ConfigurationError, SimulationConfig
 from neurodamus.io.sonata_config import load_simulation_config
 from neurodamus.node import Node
 
@@ -43,11 +43,11 @@ def test_invalid_configuration_does_not_initialize_neuron(monkeypatch):
 
 
 def test_successive_initializations_restore_settings_and_globals(tmp_path):
-    SimConfig.init(simulation(), {})
+    config = SimulationConfig(simulation(), {})
     original = Nd.init_depleted_ProbAMPANMDA_EMS
-    previous_runtime = SimConfig.runtime
+    previous_runtime = config.runtime
     previous_runtime.cell_requirements["A"] = {"property"}
-    SimConfig.init(
+    config = SimulationConfig(
         simulation(
             conditions={
                 "randomize_gaba_rise_time": True,
@@ -56,18 +56,31 @@ def test_successive_initializations_restore_settings_and_globals(tmp_path):
         ),
         {"dry_run": True, "output_path": str(tmp_path)},
     )
-    assert SimConfig.runtime is not previous_runtime
-    assert SimConfig.runtime.cell_requirements == {}
-    assert SimConfig.settings.run.output_root == str(tmp_path)
-    assert SimConfig.cli_options.dry_run
+    assert config.runtime is not previous_runtime
+    assert config.runtime.cell_requirements == {}
+    assert config.settings.run.output_root == str(tmp_path)
+    assert config.cli_options.dry_run
     assert Nd.init_depleted_ProbAMPANMDA_EMS == (not bool(original))
     assert Nd.h.randomize_Gaba_risetime == "True"
-    SimConfig.init(simulation(), {})
-    assert not SimConfig.cli_options.dry_run
-    assert SimConfig.settings.run.output_root != str(tmp_path)
+    config = SimulationConfig(simulation(), {})
+    assert not config.cli_options.dry_run
+    assert config.settings.run.output_root != str(tmp_path)
     assert Nd.init_depleted_ProbAMPANMDA_EMS == original
     assert Nd.h.randomize_Gaba_risetime == "False"
-    assert SimConfig.runtime.default_neuron_dt == pytest.approx(0.025)
+    assert config.runtime.default_neuron_dt == pytest.approx(0.025)
+
+
+def test_nodes_own_distinct_settings_and_managers(tmp_path):
+    first = Node(simulation(), {"output_path": str(tmp_path / "first")})
+    second = Node(simulation(), {"output_path": str(tmp_path / "second")})
+    assert first.config is not second.config
+    assert first.config.runtime is not second.config.runtime
+    assert first.core_config.output_root == str(tmp_path / "first")
+    assert second.core_config.output_root == str(tmp_path / "second")
+    assert first.target_manager.config is first.config
+    assert second.circuits.global_manager.config is second.config
+    first.config.settings.circuits["RingA"].target.nodeset_name = "cycle1"
+    assert second.config.settings.circuits["RingA"].target.nodeset_name == "Mosaic"
 
 
 def test_cli_options_have_one_representation():

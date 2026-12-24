@@ -10,7 +10,6 @@ from tests import utils
 
 from neurodamus import Neurodamus
 from neurodamus.core import NeuronWrapper as Nd
-from neurodamus.core.configuration import SimConfig
 
 SIM_DIR = Path(__file__).parent.parent.absolute() / "simulations" / "ringtest"
 REF_DIR = SIM_DIR / "reference"
@@ -20,7 +19,7 @@ CONFIG_FILE = str(SIM_DIR / "simulation_config.json")
 def get_edges_data(create_tmp_simulation_config_file):
     """ Convenience function to extract some basic info about the circuit """
     n = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
-    location = SimConfig.settings.circuits["RingB"].inner_edge.location
+    location = n.config.settings.circuits["RingB"].inner_edge.location
     edges_file, edge_pop = location.file, location.population
     edge_storage = libsonata.EdgeStorage(edges_file)
     edges = edge_storage.open_population(edge_pop)
@@ -28,7 +27,7 @@ def get_edges_data(create_tmp_simulation_config_file):
     cell = n._pc.gid2cell(tgid)
     selection = edges.afferent_edges(tgid)
     nclist = Nd.cvode.netconlist(n._pc.gid2cell(sgid), cell, "")
-    return sgid, tgid, cell, edges, selection, nclist
+    return n, sgid, tgid, cell, edges, selection, nclist
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [
@@ -42,15 +41,15 @@ def get_edges_data(create_tmp_simulation_config_file):
     }
 ], indirect=True)
 def test_check_netcon(create_tmp_simulation_config_file):
-    sgid, _, _, edges, selection, nclist = get_edges_data(create_tmp_simulation_config_file)
+    n, sgid, _, _, edges, selection, nclist = get_edges_data(create_tmp_simulation_config_file)
 
     # base
-    utils.check_netcon(sgid, 0, next(iter(nclist)), edges, selection)
+    utils.check_netcon(n.config, sgid, 0, next(iter(nclist)), edges, selection)
     # unused value. Same behavior as before
-    utils.check_netcon(sgid, 0, next(iter(nclist)), edges, selection, unused_value=0)
+    utils.check_netcon(n.config, sgid, 0, next(iter(nclist)), edges, selection, unused_value=0)
     # wrong weight
     with pytest.raises(AssertionError):
-        utils.check_netcon(sgid, 0, next(iter(nclist)), edges, selection, weight=4321)
+        utils.check_netcon(n.config, sgid, 0, next(iter(nclist)), edges, selection, weight=4321)
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [
@@ -64,15 +63,15 @@ def test_check_netcon(create_tmp_simulation_config_file):
     }
 ], indirect=True)
 def test_check_netcons(create_tmp_simulation_config_file):
-    sgid, _, _, edges, selection, nclist = get_edges_data(create_tmp_simulation_config_file)
+    n, sgid, _, _, edges, selection, nclist = get_edges_data(create_tmp_simulation_config_file)
     # base
-    utils.check_netcons(sgid, nclist, edges, selection)
+    utils.check_netcons(n.config, sgid, nclist, edges, selection)
     # wrong length
     with pytest.raises(AssertionError):
-        utils.check_netcons(sgid, [], edges, selection)
+        utils.check_netcons(n.config, sgid, [], edges, selection)
     # wrong type
     with pytest.raises(TypeError):
-        utils.check_netcons(sgid, [0], edges, selection)
+        utils.check_netcons(n.config, sgid, [0], edges, selection)
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [
@@ -86,7 +85,7 @@ def test_check_netcons(create_tmp_simulation_config_file):
     }
 ], indirect=True)
 def test_check_synapse(create_tmp_simulation_config_file):
-    sgid, _, _, edges, selection, nclist = get_edges_data(create_tmp_simulation_config_file)
+    n, sgid, _, _, edges, selection, nclist = get_edges_data(create_tmp_simulation_config_file)
 
     # base
     utils.check_synapse(next(iter(nclist)).syn(), edges, selection)
@@ -108,7 +107,7 @@ def test_check_synapse(create_tmp_simulation_config_file):
     }
 ], indirect=True)
 def test_check_synapses(create_tmp_simulation_config_file):
-    _, _, _, edges, selection, nclist = get_edges_data(create_tmp_simulation_config_file)
+    _, _, _, _, edges, selection, nclist = get_edges_data(create_tmp_simulation_config_file)
     # base
     utils.check_synapses(nclist, edges, selection)
     # wrong length

@@ -210,34 +210,25 @@ class RuntimeSettings:
     cell_requirements: dict = field(default_factory=dict)
 
 
-class _SimConfig:
-    """Stable access point for the current run until managers own their configuration."""
+class SimulationConfig:
+    """Configuration and runtime state owned by one Node."""
 
-    def __init__(self):
-        self.settings: LoadedSimulationConfig | None = None
-        self.runtime = RuntimeSettings()
-        self.cli_options = CliOptions()
+    settings: LoadedSimulationConfig
 
     @property
     def use_neuron(self):
-        return (
-            self.settings is None
-            or self.settings.run.simulator == libsonata.SimulationConfig.SimulatorType.NEURON
-        )
+        return self.settings.run.simulator == libsonata.SimulationConfig.SimulatorType.NEURON
 
     @property
     def use_coreneuron(self):
-        return (
-            self.settings is not None
-            and self.settings.run.simulator == libsonata.SimulationConfig.SimulatorType.CORENEURON
-        )
+        return self.settings.run.simulator == libsonata.SimulationConfig.SimulatorType.CORENEURON
 
     @property
     def restore_coreneuron(self):
         return self.use_coreneuron and bool(self.runtime.restore)
 
-    def init(self, sim_config: libsonata.SimulationConfig, cli_options, *, log_use_color=True):
-        """Start a new run while preserving the identity imported by managers."""
+    def __init__(self, sim_config: libsonata.SimulationConfig, cli_options, *, log_use_color=True):
+        """Load and validate one simulation, then initialize its runtime."""
         from ._mpi import MPI
         from neurodamus.utils.logging import configure_run_logging
 
@@ -246,7 +237,6 @@ class _SimConfig:
             GlobalConfig.verbosity, sim_config.output.log_file, MPI, log_use_color
         )
         self.runtime = RuntimeSettings()
-        self.settings = None
         self.settings = load_simulation_config(sim_config)
         logging.info("Initializing Simulation Configuration and Validation")
         log_verbose("CLI Options: %s", cli_options)
@@ -434,9 +424,6 @@ class _SimConfig:
         _input_resistance(self, target_manager)  # top_level
 
 
-SimConfig = _SimConfig()
-
-
 def _check_params(
     section_name,
     data,
@@ -474,7 +461,7 @@ def _check_params(
             )
 
 
-def _loadbal_mode(config: _SimConfig):
+def _loadbal_mode(config: SimulationConfig):
     cli_args = config.cli_options
     if Feature.LoadBalance not in cli_args.restrict_features:
         logging.warning("Disabled Load Balance (restrict_features)")
@@ -484,12 +471,12 @@ def _loadbal_mode(config: _SimConfig):
     config.runtime.loadbal_mode = LoadBalanceMode.parse(lb_mode_str)
 
 
-def _projection_params(config: _SimConfig):
+def _projection_params(config: SimulationConfig):
     for proj in config.settings.projections:
         _validate_file_extension(proj.location.file)
 
 
-def _stimulus_params(config: _SimConfig):
+def _stimulus_params(config: SimulationConfig):
     required_fields = (
         "Mode",
         "Pattern",
@@ -570,7 +557,7 @@ def _validate_file_extension(path):
         )
 
 
-def _validate_circuits(config: _SimConfig):
+def _validate_circuits(config: SimulationConfig):
     for circuit in config.settings.circuits.values():
         _validate_file_extension(circuit.nodes_file)
         if circuit.inner_edge:
@@ -579,7 +566,7 @@ def _validate_circuits(config: _SimConfig):
             raise ConfigurationError("Invalid morphology format")
 
 
-def _circuits(config: _SimConfig):
+def _circuits(config: SimulationConfig):
     POPULATION_TYPE_ENGINE_MAP = {
         "astrocyte": EngineBase.get("NGV"),
         "point_process": EngineBase.get("AllenPoint"),
@@ -609,7 +596,7 @@ def _circuits(config: _SimConfig):
     )
 
 
-def _global_parameters(config: _SimConfig):
+def _global_parameters(config: SimulationConfig):
     from neuron import h
 
     run_conf = config.settings.run
@@ -622,7 +609,7 @@ def _global_parameters(config: _SimConfig):
     log_verbose("Global params: tstop=%s, buffer_time=%s", h.tstop, config.runtime.buffer_time)
 
 
-def _validate_simulator(config: _SimConfig):
+def _validate_simulator(config: SimulationConfig):
     user_config = config.cli_options
     simulator = config.settings.run.simulator
 
@@ -651,7 +638,7 @@ def _set_mechanism_global(nd, name, value):
     setattr(nd.h, name, value)
 
 
-def _simulator_globals(config: _SimConfig):
+def _simulator_globals(config: SimulationConfig):
     # Import scope-level to avoid cross module dependency
     from . import NeuronWrapper as Nd
 
@@ -685,7 +672,7 @@ def _simulator_globals(config: _SimConfig):
                 )
 
 
-def _second_order(config: _SimConfig):
+def _second_order(config: SimulationConfig):
     second_order = config.settings.run.second_order
     from neuron import h
 
@@ -693,7 +680,7 @@ def _second_order(config: _SimConfig):
     h.secondorder = second_order
 
 
-def _output_root(config: _SimConfig):
+def _output_root(config: SimulationConfig):
     """Confirm output_path exists and is usable"""
     output_path = config.settings.run.output_root
 
@@ -706,7 +693,7 @@ def _output_root(config: _SimConfig):
     config.settings.run.output_root = str(output_path)
 
 
-def _check_save(config: _SimConfig):
+def _check_save(config: SimulationConfig):
     cli_args = config.cli_options
     save_path = cli_args.save
 
@@ -725,7 +712,7 @@ def _check_save(config: _SimConfig):
     config.runtime.save = str(path_obj)
 
 
-def _check_restore(config: _SimConfig):
+def _check_restore(config: SimulationConfig):
     restore = config.cli_options.restore
     if not restore:
         return
@@ -741,7 +728,7 @@ def _check_restore(config: _SimConfig):
     config.runtime.restore = str(path_obj)
 
 
-def _check_model_build_mode(config: _SimConfig):
+def _check_model_build_mode(config: SimulationConfig):
     user_config = config.cli_options
 
     if config.runtime.build_model is True:  # just create the data
@@ -798,7 +785,7 @@ def _check_model_build_mode(config: _SimConfig):
         raise ConfigurationError("Model build DISABLED but no CoreNeuron data found")
 
 
-def _keep_coreneuron_data(config: _SimConfig):
+def _keep_coreneuron_data(config: SimulationConfig):
     if config.use_coreneuron:
         keep_core_data = False
         if config.cli_options.keep_build:
@@ -810,7 +797,7 @@ def _keep_coreneuron_data(config: _SimConfig):
     log_verbose("delete_corenrn_data = %s", config.runtime.delete_corenrn_data)
 
 
-def _report_buffer_size(config: _SimConfig):
+def _report_buffer_size(config: SimulationConfig):
     user_config = config.cli_options
     if user_config.report_buffer_size is not None:
         report_buffer_size = int(user_config.report_buffer_size)
@@ -825,7 +812,7 @@ def _report_buffer_size(config: _SimConfig):
     config.runtime.report_buffer_size = report_buffer_size
 
 
-def _model_building_steps(config: _SimConfig):
+def _model_building_steps(config: SimulationConfig):
     user_config = config.cli_options
     if user_config.modelbuilding_steps is not None:
         ncycles = int(user_config.modelbuilding_steps)
@@ -843,7 +830,7 @@ def _model_building_steps(config: _SimConfig):
     config.runtime.modelbuilding_steps = ncycles
 
 
-def _spikes_sort_order(config: _SimConfig):
+def _spikes_sort_order(config: SimulationConfig):
     order = config.settings.run.spikes_sort_order
     if order not in {
         libsonata.SimulationConfig.Output.SpikesSortOrder.none,
@@ -854,7 +841,7 @@ def _spikes_sort_order(config: _SimConfig):
         )
 
 
-def _coreneuron_direct_mode(config: _SimConfig):
+def _coreneuron_direct_mode(config: SimulationConfig):
     user_config = config.cli_options
     direct_mode = user_config.coreneuron_direct_mode
     if direct_mode:
@@ -877,7 +864,7 @@ def _coreneuron_direct_mode(config: _SimConfig):
     config.runtime.coreneuron_direct_mode = direct_mode
 
 
-def _cell_permute(config: _SimConfig):
+def _cell_permute(config: SimulationConfig):
     user_config = config.cli_options
     if user_config.cell_permute is not None:
         config.runtime.cell_permute = CellPermute.from_string(str(user_config.cell_permute))
@@ -888,7 +875,7 @@ def _cell_permute(config: _SimConfig):
         )
 
 
-def _extracellular_stimulation(config: _SimConfig):
+def _extracellular_stimulation(config: SimulationConfig):
     if config.runtime.has_extracellular_stimulus and config.use_coreneuron:
         raise ConfigurationError(
             "Extracellular stimulation is not supported with CoreNEURON -"
@@ -896,7 +883,7 @@ def _extracellular_stimulation(config: _SimConfig):
         )
 
 
-def _lfp_electrodes_files(config: _SimConfig):
+def _lfp_electrodes_files(config: SimulationConfig):
     """Validate LFP electrode files early during configuration (fail fast)."""
     if not config.use_coreneuron or config.cli_options.disable_reports:
         return
@@ -905,7 +892,7 @@ def _lfp_electrodes_files(config: _SimConfig):
             LFPFileReader.validate(rep_conf.electrodes_file)
 
 
-def _coreneuron_report_file_names(config: _SimConfig):
+def _coreneuron_report_file_names(config: SimulationConfig):
     """Refuse two reports that CoreNEURON would write to the same file.
 
     report.conf holds report names with whitespace replaced (see coreneuron_report_name), so
@@ -1127,7 +1114,7 @@ def _check_weight0_overrides(zero_weight_conns: list[_ConnCtx]) -> None:
         logging.info(" => CHECK No single Weight=0 blocks!")
 
 
-def check_connections_configure(config: _SimConfig, target_manager) -> None:
+def check_connections_configure(config: SimulationConfig, target_manager) -> None:
     """Check connection block configuration and raise warnings for:
     1. Global variables should be set in the Conditions block
     2. Connection overriding chains (t=0)
@@ -1156,7 +1143,7 @@ def check_connections_configure(config: _SimConfig, target_manager) -> None:
     _check_weight0_overrides(zero_weight_conns)
 
 
-def _input_resistance(config: _SimConfig, target_manager):
+def _input_resistance(config: SimulationConfig, target_manager):
     prop = "@dynamics:input_resistance"
     for stim in config.settings.stimuli:
         target_or_cs_name = stim["Target"] if "Target" in stim else stim["CompartmentSet"]

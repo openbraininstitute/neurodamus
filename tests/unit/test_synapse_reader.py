@@ -79,7 +79,7 @@ def test_conn_manager_syn_stats():
 
     stats = DryRunStats()
     stats.pop_metype_gids = {"pop-A": {"metype-x": [0], "metype-y": [1]}}
-    conn_manager = ConnectionManagerBase(None, None, cell_manager, None, dry_run_stats=stats)
+    conn_manager = ConnectionManagerBase(None, Mock(), cell_manager, None, dry_run_stats=stats)
     conn_manager._synapse_reader = SonataReader(sonata_file, "NodeA__NodeA__chemical")
 
     target_ns = NodesetTarget("nodeset1", [SelectionNodeSet([0])], local_nodes=[SelectionNodeSet(list(range(4)))])
@@ -97,7 +97,7 @@ def test_conn_manager_syn_stats():
     # If we reinitialize the conn_manager and stats object then we should get the sum
     stats = DryRunStats()
     stats.pop_metype_gids = {"pop-A": {"metype-x": [0], "metype-y": [1]}}
-    conn_manager = ConnectionManagerBase(None, None, cell_manager, None, dry_run_stats=stats)
+    conn_manager = ConnectionManagerBase(None, Mock(), cell_manager, None, dry_run_stats=stats)
     conn_manager._synapse_reader = SonataReader(sonata_file, "NodeA__NodeA__chemical")
 
     total_synapses = conn_manager._get_conn_stats(target_ns2)

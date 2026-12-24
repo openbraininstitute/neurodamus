@@ -38,7 +38,7 @@ class ACellType(BaseCell):
         self.f0 = cell_info[0]
         self.f1 = cell_info[1]
 
-    def connect2target(self, target_pp=None):
+    def connect2target(self, target_pp=None, **_kwargs):
         return Nd.NetCon(self.section(1)._ref_v, target_pp, sec=self.section)
 
 

@@ -132,7 +132,6 @@ def test_compartment_set_report_coreneuron(create_tmp_simulation_config_file, mp
     """
     from mpi4py import MPI as MPI4PY
 
-    from neurodamus.core.coreneuron_configuration import CoreConfig
     from neurodamus.core.coreneuron_report_config import CoreReportConfig
 
     assert MPI.size == mpi_ranks == 2
@@ -149,7 +148,7 @@ def test_compartment_set_report_coreneuron(create_tmp_simulation_config_file, mp
     owners = MPI4PY.COMM_WORLD.allgather(sorted(expected))
     expected = _merge(MPI4PY.COMM_WORLD.allgather(expected))
     report_conf = (
-        CoreReportConfig.load(CoreConfig.report_config_file_save) if MPI.rank == 0 else None
+        CoreReportConfig.load(nd.core_config.report_config_file_save) if MPI.rank == 0 else None
     )
     nd.run()
 
@@ -210,8 +209,6 @@ def test_compartment_set_on_a_rank_without_cells_of_its_population(
     CompartmentSet.filtered_iter, so rank 1 would ask for the cells of the whole set.
     csB has no point on any rank: CoreNEURON's report.conf leaves it out.
     """
-    from neurodamus.core.configuration import SimConfig
-    from neurodamus.core.coreneuron_configuration import CoreConfig
     from neurodamus.core.coreneuron_report_config import CoreReportConfig
 
     assert MPI.size == mpi_ranks == 2
@@ -221,8 +218,8 @@ def test_compartment_set_on_a_rank_without_cells_of_its_population(
         target_manager._cell_manager, target_manager.get_compartment_set("csA")
     )
     assert [p.gid for p in points] == ([1] if MPI.rank == 0 else [])
-    if SimConfig.use_coreneuron and MPI.rank == 0:
-        reports = CoreReportConfig.load(CoreConfig.report_config_file_save).reports
+    if nd.config.use_coreneuron and MPI.rank == 0:
+        reports = CoreReportConfig.load(nd.core_config.report_config_file_save).reports
         assert list(reports) == ["csA_v.h5"]
         assert reports["csA_v.h5"].gids == [1, 1, 1]
     nd.run()

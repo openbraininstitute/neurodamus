@@ -13,7 +13,7 @@ import numpy as np
 
 from .connection import Connection, ReplayMode
 from .core import MPI, NeuronWrapper as Nd, ProgressBarRank0 as ProgressBar
-from .core.configuration import ConfigurationError, GlobalConfig, SimConfig
+from .core.configuration import ConfigurationError, GlobalConfig
 from .io.population_config import ConnectionTypes
 from .io.synapse_reader import SonataReader
 from .target_manager import TargetManager, TargetSpec
@@ -213,6 +213,7 @@ class ConnectionManagerBase:
 
         """
         self._target_manager: TargetManager = target_manager
+        self.config = target_manager.config
         self._cell_manager = cell_manager
         self._src_cell_manager = src_cell_manager or cell_manager
 
@@ -259,7 +260,7 @@ class ConnectionManagerBase:
         return self.SynapseReader(
             synapse_file,
             pop_name,
-            extracellular_calcium=SimConfig.settings.conditions.extracellular_calcium,
+            extracellular_calcium=self.config.settings.conditions.extracellular_calcium,
         )
 
     def _init_conn_population(self, src_pop_name):
@@ -391,7 +392,7 @@ class ConnectionManagerBase:
 
         matching_conns = [
             conn
-            for conn in SimConfig.settings.connections
+            for conn in self.config.settings.connections
             if self._target_manager.pathways_overlap(conn, this_pathway)
         ]
         disconnects = [
@@ -589,7 +590,7 @@ class ConnectionManagerBase:
             syns_params = syns_params[syns_params["synType"] != syn_type_restrict]
         if len(syns_params) == 0:
             return
-        if SimConfig.cli_options.crash_test:
+        if self.config.cli_options.crash_test:
             cur_conn.add_single(self._cell_manager, syns_params[0], base_id)
         else:
             cur_conn.add_synapses(self._target_manager, syns_params, base_id)
@@ -684,7 +685,7 @@ class ConnectionManagerBase:
         tgid_offset = self.target_pop_offset
 
         self._synapse_reader.configure_override(mod_override)
-        self._synapse_reader.preload_data(gids, minimal_mode=SimConfig.cli_options.crash_test)
+        self._synapse_reader.preload_data(gids, minimal_mode=self.config.cli_options.crash_test)
 
         # NOTE: This routine is quite critical, sitting at the core of synapse processing
         # so it has been carefully optimized with numpy vectorized operations, even if
@@ -1026,6 +1027,7 @@ class SynapseRuleManager(ConnectionManagerBase):
     def finalize(self, base_seed=0, **kwargs):
         """Create the actual synapses and netcons. See super() docstring"""
         kwargs.setdefault("replay_mode", ReplayMode.AS_REQUIRED)
+        kwargs["config"] = self.config
         super().finalize(base_seed, **kwargs)
 
     def _finalize_conns(self, tgid, conns, base_seed, **kw):
