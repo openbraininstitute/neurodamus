@@ -1073,10 +1073,10 @@ class SynapseRuleManager(ConnectionManagerBase):
         """
         super().__init__(circuit_conf, target_manager, cell_manager, src_cell_manager, **kw)
         # SynapseRuleManager opens synapse file and init populations
-        syn_source = circuit_conf.get("nrnPath")
-        if syn_source:
+        inner_edge = getattr(circuit_conf, "inner_edge", None)
+        if inner_edge is not None:
             logging.info("Init %s. Options: %s", type(self).__name__, kw)
-            self.open_edge_location(syn_source, circuit_conf, **kw)
+            self.open_edge_location(str(inner_edge), circuit_conf, **kw)
 
     def finalize(self, base_seed=0, **kwargs):
         """Create the actual synapses and netcons. See super() docstring"""

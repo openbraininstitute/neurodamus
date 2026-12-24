@@ -16,6 +16,7 @@ import libsonata
 from . import EngineBase
 from ._shmutils import SHMUtil
 from neurodamus.io.lfp_reader import LFPFileReader
+from neurodamus.io.population_config import NodePopulationConfig, PopulationLocation
 from neurodamus.io.sonata_config import LoadedSimulationConfig, load_simulation_config
 from neurodamus.utils.logging import log_verbose
 from neurodamus.utils.pyutils import ConfigT, StrEnumBase
@@ -130,18 +131,41 @@ class CliOptions(ConfigT):
     restrict_connectivity = 0  # no restriction, 1 to disable projections, 2 to disable all
 
 
-class CircuitConfig(ConfigT):
-    name = None
-    Engine = None
-    nrnPath = ConfigT.REQUIRED  # ruff: ignore[mixed-case-variable-in-class-scope]
-    CellLibraryFile = ConfigT.REQUIRED
-    METypePath = None
-    MorphologyType = None
-    MorphologyPath = None
-    PopulationName = None
-    NodesetName = None
-    DetailedAxon = False
-    PopulationType = None
+class CircuitConfig(NodePopulationConfig):
+    """Legacy constructor adapter; all runtime fields use the typed model.
+
+    Manual callers may still supply legacy keyword names. Legacy dictionary
+    access is intentionally not retained: there is only one settings store.
+    """
+
+    def __init__(self, opt_dict=None, **opts):
+        values = dict(opt_dict or {})
+        values.update(opts)
+        nodes_file = values.get("CellLibraryFile")
+        population = values.get("PopulationName")
+        inner_edge = values.get("nrnPath")
+        if inner_edge and inner_edge != "<NONE>":
+            edge_file, _, edge_population = inner_edge.partition(":")
+            inner_edge = PopulationLocation(edge_file, edge_population)
+        else:
+            inner_edge = None
+        super().__init__(
+            name=values.get("name"),
+            location=(
+                PopulationLocation(nodes_file, population)
+                if nodes_file and nodes_file != "<NONE>"
+                else None
+            ),
+            population_name=population,
+            nodeset_name=values.get("NodesetName"),
+            population_type=values.get("PopulationType"),
+            morphologies_dir=values.get("MorphologyPath") or None,
+            morphology_format=values.get("MorphologyType") or None,
+            models_dir=values.get("METypePath") or None,
+            inner_edge=inner_edge,
+            detailed_axon=values.get("DetailedAxon", False),
+            engine=values.get("Engine"),
+        )
 
 
 class LoadBalanceMode(Enum):
@@ -545,10 +569,8 @@ def _loadbal_mode(config: _SimConfig):
 
 
 def _projection_params(config: _SimConfig):
-    required_fields = ("Path",)
-    for name, proj in config.projections.items():
-        _check_params("Projection " + name, proj, required_fields, (), ())
-        _validate_file_extension(proj.get("Path"))
+    for proj in config.projections.values():
+        _validate_file_extension(proj.location.file)
 
 
 def _stimulus_params(config: _SimConfig):
@@ -624,6 +646,8 @@ def _stimulus_params(config: _SimConfig):
 
 
 def make_circuit_config(config_dict, req_morphology=True):
+    """Adapt manually constructed legacy settings, not the SONATA loading path."""
+    config_dict = dict(config_dict)
     if config_dict.get("CellLibraryFile") == "<NONE>":
         config_dict["CellLibraryFile"] = False
         config_dict["nrnPath"] = False
@@ -675,24 +699,27 @@ def _circuits(config: _SimConfig):
     circuit_configs = {}
 
     for name, circuit_info in config._circuit_info.items():
-        circuit_info["Engine"] = POPULATION_TYPE_ENGINE_MAP.get(
-            circuit_info["PopulationType"], EngineBase.get("METype")
+        circuit_info.engine = POPULATION_TYPE_ENGINE_MAP.get(
+            circuit_info.population_type, EngineBase.get("METype")
         )
 
-        log_verbose("CIRCUIT %s (%s)", name, circuit_info.get("Engine").__name__)
-        circuit_info.setdefault("nrnPath", False)
-        if config.cli_options.keep_axon and circuit_info["Engine"].__name__ == "METypeEngine":
+        log_verbose("CIRCUIT %s (%s)", name, circuit_info.engine.__name__)
+        if config.cli_options.keep_axon and circuit_info.engine.__name__ == "METypeEngine":
             log_verbose("Keeping axons ENABLED")
-            circuit_info.setdefault("DetailedAxon", True)
+            circuit_info.detailed_axon = True
 
-        circuit_configs[name] = make_circuit_config(circuit_info, req_morphology=False)
-        circuit_configs[name].name = name
+        _validate_file_extension(circuit_info.nodes_file)
+        if circuit_info.inner_edge:
+            _validate_file_extension(circuit_info.inner_edge.file)
+        if circuit_info.morphology_format not in {None, "asc", "swc", "h5", "hoc"}:
+            raise ConfigurationError("Invalid morphology format")
+        circuit_configs[name] = circuit_info
 
     # Sort so that iteration is deterministic
     config.sonata_circuits = dict(
         sorted(
             circuit_configs.items(),
-            key=lambda x: (x[1].Engine.CircuitPrecedence if x[1].Engine else 0, x[0]),
+            key=lambda x: (x[1].engine.CircuitPrecedence if x[1].engine else 0, x[0]),
         )
     )
 
