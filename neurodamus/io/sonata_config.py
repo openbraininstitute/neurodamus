@@ -102,10 +102,48 @@ class EField:
     ramp_down_time: float  # duration during which amplitude ramps down linearly to 0, in ms
 
 
+@dataclass
+class LoadedSimulationConfig:
+    """Normalized configuration data, before CLI overrides or runtime setup.
+
+    Keep the existing dictionary shapes until population/edge consumers migrate
+    to typed models. Loading this data does not initialize NEURON.
+    """
+
+    base_path: str
+    run: RunConfig
+    conditions: libsonata.SimulationConfig.Conditions
+    circuits: dict
+    projections: dict
+    connections: list[ConnectionOverride]
+    stimuli: list
+    reports: dict
+    modifications: list
+    beta_features: dict
+
+
+def load_simulation_config(sim_config: libsonata.SimulationConfig) -> LoadedSimulationConfig:
+    """Load the circuit and normalize both SONATA configurations exactly once."""
+    parser = SonataConfig(sim_config)
+    return LoadedSimulationConfig(
+        base_path=sim_config.base_path,
+        run=parser.parsedRun,
+        conditions=parser.parsedConditions,
+        circuits=parser.Circuit,
+        projections=parser.parsedProjections,
+        connections=parser.parsedConnects,
+        stimuli=parser.parsedStimuli,
+        reports=parser.parsedReports,
+        modifications=parser.parsedModifications,
+        beta_features=parser.beta_features,
+    )
+
+
 class SonataConfig:
     __slots__ = (
         "_circuit_conf",  # libsonata.CircuitConfig
         "_circuits",
+        "_networks",  # expanded SONATA network, decoded once
         "_sim_conf",  # libsonata.SimulationConfig
     )
 
@@ -117,6 +155,7 @@ class SonataConfig:
         """
         self._sim_conf = sim_config
         self._circuit_conf = libsonata.CircuitConfig.from_file(self._sim_conf.network)
+        self._networks = json.loads(self._circuit_conf.expanded_json)["networks"]
         self._circuits = self._extract_circuits_info()
 
     @property
@@ -175,7 +214,7 @@ class SonataConfig:
         if not simulation_nodeset_name:
             logging.warning("Simulating all populations from all node files...")
 
-        network = json.loads(self._circuit_conf.expanded_json)["networks"]
+        network = self._networks
 
         def make_circuit(nodes_file, node_pop_name, population_info):
             if not os.path.isabs(nodes_file):
@@ -261,7 +300,7 @@ class SonataConfig:
         internal_edge_pops = {c_conf["nrnPath"] for c_conf in self._circuits.values()}
         projections = {}
 
-        networks = json.loads(self._circuit_conf.expanded_json)["networks"]
+        networks = self._networks
         for edge_config in networks.get("edges") or []:
             for edge_pop_name, edge_pop_config in edge_config["populations"].items():
                 edge_pop = self._circuit_conf.edge_population(edge_pop_name)
