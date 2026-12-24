@@ -5,7 +5,7 @@ import pytest
 
 from neurodamus import Neurodamus
 from neurodamus.core import NeuronWrapper as Nd
-from tests.conftest import RINGTEST_DIR
+from tests.conftest import RINGTEST_DIR, SIM_DIR
 from tests import utils
 from tests.utils import ReportReader
 
@@ -115,4 +115,68 @@ def test_connection_override_parameters(create_tmp_simulation_config_file, expec
                            **{k: v for k, v in expected.items() if k != "depression_time"})
         utils.check_synapse(connection.syn(), edges, selection,
                             **{k: v for k, v in expected.items() if k == "depression_time"})
+    nd.run()
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file, populations, source, target, mechanism",
+    [pytest.param({"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
+        "run": {"tstop": 5}, "connection_overrides": [{
+            "name": "inhibitory", "source": "RingA", "target": "RingB", "modoverride": "GABAAB",
+        }],
+    }}, ("RingA", "RingB"), 0, 1000, "ProbGABAAB_EMS", id="inhibitory"),
+     pytest.param({"src_dir": str(SIM_DIR / "sscx-v7-plasticity"),
+        "simconfig_file": "simulation_config_base.json", "extra_config": {
+            "run": {"tstop": 5}, "connection_overrides": [{
+                "name": "plasticity", "source": "pre_L5_PC", "target": "post_L5_PC",
+                "modoverride": "GluSynapse", "weight": 0.8,
+            }],
+        }}, ("All", "All"), 4, 0, "GluSynapse", id="plasticity")],
+    indirect=["create_tmp_simulation_config_file"],
+)
+def test_synapse_mechanism_override(
+    create_tmp_simulation_config_file, populations, source, target, mechanism,
+):
+    nd = Neurodamus(create_tmp_simulation_config_file)
+    manager = nd.circuits.get_edge_manager(*populations)
+    connection = next(manager.get_connections(target, source))
+    assert connection.synapses
+    assert all(synapse.hname().startswith(mechanism + "[") for synapse in connection.synapses)
+    if mechanism == "GluSynapse":
+        assert all(nc.weight[0] == 1 for nc in connection._netcons)
+    nd.run()
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file",
+    [{"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
+        "connection_overrides": [{"name": "missing_plasticity_data", "source": "RingA",
+                                  "target": "RingB", "modoverride": "GluSynapse"}],
+    }}], indirect=True,
+)
+def test_missing_plasticity_parameters(create_tmp_simulation_config_file):
+    with pytest.raises(AttributeError, match="Missing attribute Use_d_TM"):
+        Neurodamus(create_tmp_simulation_config_file)
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file, delayed",
+    [pytest.param({"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
+        "run": {"tstop": 5},
+        "connection_overrides": [{"name": "off", "source": "RingA", "target": "RingB", "weight": 0},
+            *([{"name": f"at-{time}", "source": "RingA", "target": "RingB",
+                "delay": time, "weight": weight} for time, weight in [(4, 4), (2, 2)]]
+              if delayed else [])],
+    }}, delayed, id="delayed-reactivation" if delayed else "disabled") for delayed in [False, True]],
+    indirect=["create_tmp_simulation_config_file"],
+)
+def test_zero_weight_pathway(create_tmp_simulation_config_file, delayed):
+    nd = Neurodamus(create_tmp_simulation_config_file)
+    netcons = Nd.cvode.netconlist(nd._pc.gid2cell(0), nd._pc.gid2cell(1000), "")
+    assert len(netcons) == int(delayed)
+    if delayed:
+        connection = next(nd.circuits.get_edge_manager("RingA", "RingB").get_connections(1000, 0))
+        np.testing.assert_array_equal(connection._delay_vec.as_numpy(), [2, 4])
+        np.testing.assert_array_equal(connection._delayweight_vec.as_numpy(), [2, 4])
+        assert netcons[0].weight[0] == 0
     nd.run()

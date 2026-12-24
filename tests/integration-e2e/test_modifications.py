@@ -28,6 +28,8 @@ from tests.utils import ReportReader
           "section_configure": "%s.cm *= 2; %s.gnabar_hh = 0"}, "cm", 2, {}),
         ({"name": "missing", "type": "configure_all_sections", "node_set": "RingA",
           "section_configure": "%s.nonexistent_attribute = 2"}, "cm", 1, {}),
+        ({"name": "out_of_bounds", "type": "section", "node_set": "RingA",
+          "section_configure": "soma[99].cm = 2"}, "cm", 1, {}),
         ({"name": "soma", "type": "section", "node_set": "RingA",
           "section_configure": "soma[0].gnabar_hh = 0"}, "gnabar_hh", 0, {}),
         ({"name": "negative", "type": "section", "node_set": "RingA",
@@ -41,6 +43,9 @@ from tests.utils import ReportReader
         ({"name": "somatic", "type": "section_list", "node_set": "RingA",
           "section_configure": "somatic.gnabar_hh *= 2; somatic.gnabar_hh /= 4"},
          "gnabar_hh", 0.06, {}),
+        ({"name": "missing", "type": "compartment_set", "compartment_set": "csA",
+          "section_configure": "cm = 2; nonexistent_attribute = 2"}, "cm", 1,
+         {"type": "compartment_set", "compartment_set": "csA"}),
         ({"name": "selected", "type": "compartment_set", "compartment_set": "csA",
           "section_configure": "cm -= -1"}, "cm", 2,
          {"type": "compartment_set", "compartment_set": "csA"}),
@@ -62,12 +67,23 @@ def test_configured_modification_report(
     "create_tmp_simulation_config_file, message",
     [pytest.param(
         {"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
+            "compartment_sets_file": str(RINGTEST_DIR / "compartment_sets.json"),
             "conditions": {"modifications": [{
-                "name": "invalid", "type": modification_type, "node_set": "RingA",
+                "name": "invalid", "type": modification_type,
+                **({"compartment_set": "csA"} if modification_type == "compartment_set"
+                   else {"node_set": "RingA"}),
                 "section_configure": expression,
             }]},
         }}, message, id=name,
     ) for name, modification_type, expression, message in [
+        ("section-expression", "section", "soma[0].cm", "must contain assignments only"),
+        ("section-bare-target", "section", "cm = 2", "must use syntax"),
+        ("section-invalid-owner", "section", "cell.soma[0].cm = 2", "Invalid syntax for section type"),
+        ("unknown-section", "section", "unknown[0].cm = 2", "Unknown section type"),
+        ("list-bare-target", "section_list", "cm = 2", "must use syntax"),
+        ("list-invalid-owner", "section_list", "somatic.soma.cm = 2", "Invalid syntax for section type"),
+        ("unknown-list", "section_list", "unknown.cm = 2", "Unknown section list"),
+        ("compartment-qualified-target", "compartment_set", "soma.cm = 2", "must target variables"),
         ("bare-assignment", "configure_all_sections", "cm = 2", "single assignments"),
         ("expression", "configure_all_sections", "%s.cm", "semicolon-separated assignments"),
         ("chained-assignment", "configure_all_sections", "%s.cm = cm = 2", "single assignments"),

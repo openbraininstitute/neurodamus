@@ -15,6 +15,9 @@ _STIMULI = [
     {"module": "linear", "amp_start": 0.1, "amp_end": 0.4},
     {"module": "relative_linear", "percent_start": 20, "percent_end": 80},
     {"module": "hyperpolarizing"},
+    {"module": "ornstein_uhlenbeck", "tau": 0, "sigma": 0.02, "mean": 0.1},
+    {"module": "ornstein_uhlenbeck", "tau": 2, "sigma": 0.01, "mean": -0.1},
+    {"module": "relative_ornstein_uhlenbeck", "tau": 2, "sd_percent": 10, "mean_percent": -100},
     {"module": "subthreshold", "percent_less": 20},
     {"module": "sinusoidal", "amp_start": 0.3, "frequency": 100, "dt": 0.1},
     {"module": "noise", "mean": 0.1, "variance": 0.01},
@@ -44,6 +47,9 @@ _STIMULI = [
      "ramp_up_time": 3, "ramp_down_time": 4},
     {"module": "seclamp", "input_type": "voltage_clamp", "voltage": -50,
      "series_resistance": 0.01, "delay": 0},
+    {"module": "seclamp", "input_type": "voltage_clamp", "voltage": -50,
+     "series_resistance": 0.01, "delay": 0, "voltage_levels": [-60, -40],
+     "duration_levels": [5, 10]},
 ]
 
 
@@ -74,6 +80,8 @@ _STIMULI = [
         *[(stimulus, True) for stimulus in _STIMULI],
         *[(stimulus, False) for stimulus in [
             {"module": "linear", "amp_start": 0, "amp_end": 0},
+            {"module": "shot_noise", "rate": 100, "amp_mean": 0.1, "amp_var": 0.01,
+             "rise_time": 0.2, "decay_time": 2, "duration": 0},
             {"module": "relative_linear", "percent_start": 0, "percent_end": 0},
             {"module": "pulse", "amp_start": 0.1, "frequency": 0, "width": 1},
             {"module": "sinusoidal", "amp_start": 0.1, "frequency": 0},
@@ -98,6 +106,11 @@ def test_configured_stimulus_changes_voltage(
     with open(config_file, encoding="utf-8") as fd:
         config = json.load(fd)
     stimulus = config["inputs"]["stimulus"]
+    if "voltage_levels" in stimulus:
+        for _, data in stimulated.populations.values():
+            late = data.loc[(data.index >= 16) & (data.index < 20)]
+            assert late.size
+            np.testing.assert_allclose(late.to_numpy(), stimulus["voltage_levels"][-1], atol=1)
     if "random_seed" in stimulus or "fields" in stimulus:
         if "fields" in stimulus:
             first, second = stimulus["fields"]
@@ -152,6 +165,17 @@ def test_configured_stimulus_changes_voltage(
                                 "sd_percent": 10, "relative_skew": 2,
                                 "rise_time": 0.1, "decay_time": 1},
          "relative skewness must be in [0,1]"),
+        ("absolute-shot-sigma", {"module": "absolute_shot_noise", "mean": 0.1, "sigma": 0,
+                                 "rise_time": 0.1, "decay_time": 1}, "stdev must be positive"),
+        ("relative-shot-sigma", {"module": "relative_shot_noise", "mean_percent": 20,
+                                 "sd_percent": 0, "rise_time": 0.1, "decay_time": 1},
+         "stdev percent must be positive"),
+        ("pulse-overlap", {"module": "pulse", "amp_start": 0.1, "frequency": 100,
+                           "width": 30}, "longer than the pulse interval"),
+        ("sinusoidal-dt", {"module": "sinusoidal", "amp_start": 0.1, "frequency": 100,
+                           "dt": 0}, "time-step must be positive"),
+        ("ou-dt", {"module": "ornstein_uhlenbeck", "mean": 0.1, "sigma": 0.1,
+                   "tau": 1, "dt": 0}, "time-step must be positive"),
         ("noise-variance", {"module": "noise", "mean": 0.1, "variance": 0},
          "variance must be positive"),
     ]], indirect=["create_tmp_simulation_config_file"],
