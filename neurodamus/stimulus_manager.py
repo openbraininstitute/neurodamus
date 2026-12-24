@@ -55,7 +55,7 @@ class StimulusManager:
         if self._stim_seed is None and getattr(stim_t, "IsNoise", False):
             logging.warning(
                 "StimulusSeed unset (default %d), set explicitly to vary noisy stimuli across runs",
-                self._target_manager.config.runtime.rng_info.getStimulusSeed(),
+                self._target_manager.runtime.rng_info.getStimulusSeed(),
             )
         cell_manager = self._target_manager._cell_manager
         log_verbose("Interpret stimulus")
@@ -142,7 +142,7 @@ class OrnsteinUhlenbeck(BaseStim):
 
         # setup random seeds
         seed1 = OrnsteinUhlenbeck.stim_count + 2997  # stimulus block seed
-        seed2 = cell_manager.config.runtime.rng_info.getStimulusSeed() + 291204
+        seed2 = cell_manager.runtime.rng_info.getStimulusSeed() + 291204
         seed3 = (lambda x: x + 123) if self.seed is None else (lambda _x: self.seed)  # GID seed
 
         # apply stim to each point in target_points
@@ -289,7 +289,7 @@ class ShotNoise(BaseStim):
 
         # setup random seeds
         seed1 = ShotNoise.stim_count + 2997  # stimulus block seed
-        seed2 = cell_manager.config.runtime.rng_info.getStimulusSeed() + 19216  # stimulus type seed
+        seed2 = cell_manager.runtime.rng_info.getStimulusSeed() + 19216  # stimulus type seed
         seed3 = (lambda x: x + 123) if self.seed is None else (lambda _x: self.seed)  # GID seed
 
         # apply stim to each point in target_points
@@ -645,7 +645,7 @@ class Noise(BaseStim):
 
             rng = random.Random123(
                 Noise.stim_count + 100,
-                cell_manager.config.runtime.rng_info.getStimulusSeed() + 500,
+                cell_manager.runtime.rng_info.getStimulusSeed() + 500,
                 gid + 300 + 1,  # keep +1 to match legacy 1-based Neurodamus for reproducibility
             )
 

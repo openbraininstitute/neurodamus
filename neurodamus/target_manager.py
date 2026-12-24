@@ -137,10 +137,11 @@ class TargetSpec:
 
 
 class TargetManager:
-    def __init__(self, config):
+    def __init__(self, runtime):
         """Initialize targets using the owning node's settings."""
-        self.config = config
-        run_conf = config.settings.run
+        self.runtime = runtime
+        self.config = runtime.config
+        run_conf = self.config.settings.run
         self._cell_manager = None
         self._targets = {}
         self._section_access = {}

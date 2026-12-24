@@ -9,7 +9,7 @@ import pytest
 from tests.conftest import RINGTEST_DIR
 
 from neurodamus.cell_distributor import CellDistributor, LoadBalance
-from neurodamus.core.configuration import ConfigurationError, LoadBalanceMode, RuntimeSettings, CliOptions
+from neurodamus.core.configuration import ConfigurationError, LoadBalanceMode, ExecutionSettings, CliOptions
 from neurodamus.core.nodeset import SelectionNodeSet
 from neurodamus.io.population_config import (
     NodePopulationConfig,
@@ -51,13 +51,14 @@ def target_manager():
     # finalization requires the canonical conditions rather than legacy defaults.
     config = libsonata.SimulationConfig.from_file(str(RINGTEST_DIR / "simulation_config.json"))
     from types import SimpleNamespace
-    run = SimpleNamespace(settings=load_simulation_config(config), runtime=RuntimeSettings(), cli_options=CliOptions())
+    run = SimpleNamespace(settings=load_simulation_config(config), execution=ExecutionSettings(), cli_options=CliOptions())
     nodes_t1 = SelectionNodeSet([0, 1, 2]).register_global("RingA")
     nodes_t2 = SelectionNodeSet([0]).register_global("RingA")
     t1 = NodesetTarget("All", [nodes_t1], [nodes_t1])
     t2 = NodesetTarget("VerySmall", [nodes_t2], [nodes_t2])
     manager = MockedTargetManager(t1, t2)
     manager.config = run
+    manager.runtime = SimpleNamespace(cell_requirements={})
     return manager
 
 

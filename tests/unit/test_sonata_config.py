@@ -7,7 +7,8 @@ import libsonata
 from tests import utils
 from tests.conftest import RINGTEST_DIR
 
-from neurodamus.core.configuration import SimulationConfig
+from neurodamus.core.configuration import resolve_simulation_config
+from neurodamus.core.simulation_runtime import SimulationRuntime
 from neurodamus.io.sonata_config import load_simulation_config
 from neurodamus import Neurodamus
 
@@ -36,13 +37,15 @@ def test_parse_base():
     },
 ], indirect=True)
 def test_parse_run(create_tmp_simulation_config):
-    config = SimulationConfig(create_tmp_simulation_config, {})
+    config = resolve_simulation_config(create_tmp_simulation_config, {})
     # RNGSettings in hoc correctly initialized from Sonata
-    assert config.runtime.rng_info.getGlobalSeed() == 1122
-    assert config.runtime.rng_info.getStimulusSeed() == 42
-    assert config.runtime.rng_info.getIonChannelSeed() == 43
-    assert config.runtime.rng_info.getMinisSeed() == 44
-    assert config.runtime.rng_info.getSynapseSeed() == 45
+    runtime = SimulationRuntime(config)
+    runtime.initialize()
+    assert runtime.rng_info.getGlobalSeed() == 1122
+    assert runtime.rng_info.getStimulusSeed() == 42
+    assert runtime.rng_info.getIonChannelSeed() == 43
+    assert runtime.rng_info.getMinisSeed() == 44
+    assert runtime.rng_info.getSynapseSeed() == 45
 
     assert config.settings.run.population_name is None
     assert config.settings.run.nodeset_name == "Mosaic"
@@ -70,7 +73,9 @@ def test_parse_run(create_tmp_simulation_config):
     },
 ], indirect=True)
 def test_extracellular_calcium_warning(create_tmp_simulation_config, capsys):
-    config = SimulationConfig(create_tmp_simulation_config, {}, log_use_color=False)
+    from neurodamus.node import Node
+
+    Node(create_tmp_simulation_config, {"use_color": False})
     assert (
         "[WARNING] Value of cao_CR_GluSynapse (2.0) is not the same as extracellular_calcium (1.2)"
         in capsys.readouterr().out
@@ -94,7 +99,7 @@ def test_extracellular_calcium_warning(create_tmp_simulation_config, capsys):
     },
 ], indirect=True)
 def test_parse_conditions(create_tmp_simulation_config):
-    config = SimulationConfig(create_tmp_simulation_config, {})
+    config = resolve_simulation_config(create_tmp_simulation_config, {})
 
     cond = config.settings.conditions
     assert cond.randomize_gaba_rise_time == False
@@ -115,12 +120,14 @@ def test_parse_conditions(create_tmp_simulation_config):
     }
 ], indirect=True)
 def test_parse_seeds(create_tmp_simulation_config):
-    config = SimulationConfig(create_tmp_simulation_config, {})
-    assert config.runtime.rng_info.getGlobalSeed() == 12345
-    assert config.runtime.rng_info.getStimulusSeed() == 1122
-    assert config.runtime.rng_info.getIonChannelSeed() == 0
-    assert config.runtime.rng_info.getMinisSeed() == 0
-    assert config.runtime.rng_info.getSynapseSeed() == 0
+    config = resolve_simulation_config(create_tmp_simulation_config, {})
+    runtime = SimulationRuntime(config)
+    runtime.initialize()
+    assert runtime.rng_info.getGlobalSeed() == 12345
+    assert runtime.rng_info.getStimulusSeed() == 1122
+    assert runtime.rng_info.getIonChannelSeed() == 0
+    assert runtime.rng_info.getMinisSeed() == 0
+    assert runtime.rng_info.getSynapseSeed() == 0
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config", [
@@ -146,7 +153,7 @@ def test_parse_seeds(create_tmp_simulation_config):
     }
 ], indirect=True)
 def test_parse_modifications(create_tmp_simulation_config):
-    config = SimulationConfig(create_tmp_simulation_config, {})
+    config = resolve_simulation_config(create_tmp_simulation_config, {})
     assert list(mod.name for mod in config.settings.modifications) == ["no_SK_E2", "applyTTX"]  # order preserved
 
     ttx_mod = config.settings.modifications[1]
@@ -180,7 +187,7 @@ def test_parse_modifications(create_tmp_simulation_config):
     }
 ], indirect=True)
 def test_parse_connections(create_tmp_simulation_config):
-    config = SimulationConfig(create_tmp_simulation_config, {})
+    config = resolve_simulation_config(create_tmp_simulation_config, {})
     conn = config.settings.connections[0]
 
     assert conn.name == "GABAB_erev"
@@ -208,7 +215,7 @@ def test_parse_connections(create_tmp_simulation_config):
     }
 ], indirect=True)
 def test_parse_ouput(create_tmp_simulation_config):
-    config = SimulationConfig(create_tmp_simulation_config, {})
+    config = resolve_simulation_config(create_tmp_simulation_config, {})
     assert config.settings.run.spikes_file == f"{create_tmp_simulation_config.base_path}/spikes.h5"
     assert config.settings.run.spikes_sort_order == libsonata.SimulationConfig.Output.SpikesSortOrder.by_time
 
@@ -250,7 +257,7 @@ def test_parse_ouput(create_tmp_simulation_config):
     }
 ], indirect=True)
 def test_parse_inputs(create_tmp_simulation_config):
-    config = SimulationConfig(create_tmp_simulation_config, {})
+    config = resolve_simulation_config(create_tmp_simulation_config, {})
 
     expected_input_hp = {
         "Pattern": "Hyperpolarizing",
