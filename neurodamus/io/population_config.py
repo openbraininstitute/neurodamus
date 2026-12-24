@@ -22,9 +22,9 @@ class PopulationLocation:
     population: str | None
 
 
-@dataclass
+@dataclass(frozen=True)
 class PopulationTarget:
-    """Runtime target selection, which may change between build cycles."""
+    """Target selection for a population or a single build cycle."""
 
     nodeset_name: str | None = None
     population_name: str | None = None
@@ -43,9 +43,9 @@ class EdgePopulationConfig:
     vasculature_path: str | None = None
 
 
-@dataclass
+@dataclass(frozen=True)
 class NodePopulationConfig:
-    """One immutable file identity and a separate mutable runtime target."""
+    """Population settings with distinct file identity and target selection."""
 
     location: PopulationLocation | None = None
     target: PopulationTarget = field(default_factory=PopulationTarget)

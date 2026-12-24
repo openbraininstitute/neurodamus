@@ -392,7 +392,7 @@ class ConnectionManagerBase:
 
         matching_conns = [
             conn
-            for conn in self.config.settings.connections
+            for conn in self._target_manager.runtime.connections
             if self._target_manager.pathways_overlap(conn, this_pathway)
         ]
         disconnects = [

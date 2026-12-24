@@ -332,7 +332,7 @@ class Node:
       attributes being prefixed with an underscore (`_`). Notable internal
       attributes include:
 
-      `self.config.settings.circuits`: The SONATA circuits used by the Node
+      `self.runtime.circuits`: The SONATA circuits used by the Node
       each represents a node population.
 
     These details make the Node class versatile and powerful for advanced users
@@ -380,9 +380,7 @@ class Node:
         self._dump_cell_state_gids = get_debug_cell_gids(self.config.cli_options.dump_cell_state)
         self._core_replay_file = ""
         self._is_ngv_run = any(
-            c.engine.__name__ == "NGVEngine"
-            for c in self.config.settings.circuits.values()
-            if c.engine
+            c.engine.__name__ == "NGVEngine" for c in self.runtime.circuits.values() if c.engine
         )
         self._initial_rss = 0
         self._cycle_i = 0
@@ -423,7 +421,7 @@ class Node:
     reports = property(lambda self: self._report_list)
 
     def all_circuits(self):
-        yield from self.config.settings.circuits.values()
+        yield from self.runtime.circuits.values()
 
     # -
     def load_targets(self):
@@ -441,7 +439,7 @@ class Node:
         """
         log_stage("Computing Load Balance")
         circuit = None
-        for name, circuit in self.config.settings.circuits.items():
+        for name, circuit in self.runtime.circuits.items():
             if circuit.population_type != "virtual":
                 logging.info("Activating experimental LB for Sonata circuit '%s'", name)
                 break
@@ -484,7 +482,7 @@ class Node:
             # Instantiate the circuit cells and synapses to evaluate complexities
             cell_dist.finalize()
             self._circuits.global_manager.finalize()
-            self.config.update_connection_blocks(self._circuits.alias)
+            self.runtime.resolve_connections(self._circuits.alias)
             self._load_balance_edges(circuit)
 
         # reset since we instantiated with RR distribution
@@ -508,7 +506,7 @@ class Node:
             self._dry_run_stats.try_import_cell_memory_usage()
             if not self._dry_run_stats.cell_memory_usage.preloaded:
                 logging.warning("Cell memory usage file not found. Computing on-the-fly.")
-                for circuit in self.config.settings.circuits.values():
+                for circuit in self.runtime.circuits.values():
                     if circuit.population_type == "biophysical":
                         cell_distributor = self._circuits.new_node_manager(
                             circuit,
@@ -522,7 +520,7 @@ class Node:
 
                         # Compute synapse memory usage per metype
                         self._circuits.global_manager.finalize()
-                        self.config.update_connection_blocks(self._circuits.alias)
+                        self.runtime.resolve_connections(self._circuits.alias)
                         self._load_balance_edges(
                             circuit, dry_run_stats=self._dry_run_stats, get_conn_stats=True
                         )
@@ -566,14 +564,14 @@ class Node:
         loader_opts["cycle_i"] = self._cycle_i
 
         # Check dynamic attributes required before loading cells
-        self.config.check_cell_requirements(self.target_manager)
+        self.runtime.cell_requirements = self.config.cell_requirements(self.target_manager)
 
         log_stage("LOADING NODES")
         config = self.config.cli_options
         if not load_balance:
             logging.info("Load-balance object not present. Continuing Round-Robin...")
 
-        for name, circuit in self.config.settings.circuits.items():
+        for name, circuit in self.runtime.circuits.items():
             log_stage("Circuit %s", name)
             if config.restrict_node_populations and name not in config.restrict_node_populations:
                 logging.warning("Skipped node population (restrict_node_populations)")
@@ -599,7 +597,7 @@ class Node:
 
         # Final bits after we have all cell managers
         self._circuits.global_manager.finalize()
-        self.config.update_connection_blocks(self._circuits.alias)
+        self.runtime.resolve_connections(self._circuits.alias)
 
     # -
     @mpi_no_errors
@@ -607,7 +605,7 @@ class Node:
     def create_synapses(self):
         """Create synapses among the cells, handling connections that appear in the config file"""
         log_stage("LOADING CIRCUIT CONNECTIVITY")
-        plan = self.config.connectivity_plan()
+        plan = self.config.connectivity_plan(circuits=self.all_circuits())
         options = {"load_offsets": self._is_ngv_run, "dry_run_stats": self._dry_run_stats}
         for step in plan.inner:
             self._load_edge(step, **options)
@@ -623,7 +621,7 @@ class Node:
             return
 
         log_stage("Configuring connections...")
-        for conn_conf in self.config.settings.connections:
+        for conn_conf in self.runtime.connections:
             self._process_connection_configure(conn_conf)
 
         logging.info("Done, but waiting for all ranks")
@@ -1832,17 +1830,12 @@ class Neurodamus(Node):
             self.clear_model()
 
             if self.config.execution.loadbal_mode != LoadBalanceMode.Memory:
+                nodesets = {}
                 for cur_target in sub_targets[cycle_i]:
                     self._target_manager.register_target(cur_target)
                     pop = next(iter(cur_target.population_names))
-                    for circuit in self.config.settings.circuits.values():
-                        tmp_target_spec = TargetSpec(
-                            circuit.target.nodeset_name, circuit.target.population_name
-                        )
-                        if tmp_target_spec.population == pop:
-                            tmp_target_spec.name = cur_target.name
-                            circuit.target.nodeset_name = tmp_target_spec.name
-                            circuit.target.population_name = tmp_target_spec.population
+                    nodesets[pop] = cur_target.name
+                self.runtime.set_cycle_targets(nodesets)
 
             self._cycle_i = cycle_i
             self._build_single_model()

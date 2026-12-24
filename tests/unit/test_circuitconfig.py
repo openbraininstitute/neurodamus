@@ -1,6 +1,6 @@
 """Tests for typed population settings and their SONATA loading path."""
 
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from types import SimpleNamespace
 
 import pytest
@@ -53,8 +53,12 @@ def test_target_changes_do_not_change_file_identity():
     config = NodePopulationConfig(
         location=PopulationLocation("nodes.h5", "A"), target=PopulationTarget("All", "A")
     )
-    config.target.nodeset_name = "cycle1"
-    config.target.population_name = "runtime_alias"
+    with pytest.raises(FrozenInstanceError):
+        config.target.nodeset_name = "cycle1"
+    updated = replace(config, target=PopulationTarget("cycle1", "runtime_alias"))
+    assert updated.name == config.name
+    assert updated.location is config.location
+    assert config.target == PopulationTarget("All", "A")
     assert config.name == "A"
     assert config.location.population == "A"
     with pytest.raises(FrozenInstanceError):

@@ -1,9 +1,11 @@
 """Simulator initialization for an already resolved simulation configuration."""
 
 import logging
+from dataclasses import replace
+from types import MappingProxyType
 
 from . import NeuronWrapper as Nd
-from .configuration import ConfigurationError, SimulationConfig
+from .configuration import ConfigurationError, Feature, SimulationConfig
 from .coreneuron_configuration import CoreNEURONConfig
 from neurodamus.utils.logging import log_verbose
 
@@ -15,8 +17,48 @@ class SimulationRuntime:
         self.config = config
         self.core_config = CoreNEURONConfig(config)
         self.cell_requirements = {}
+        self.circuits = config.settings.circuits
+        self.connections = config.settings.connections
         self.pc = None
         self.rng_info = None
+
+    def set_cycle_targets(self, nodesets: dict[str, str]):
+        """Select this cycle's node sets, never carrying targets over from another cycle."""
+        circuits = dict(self.config.settings.circuits)
+        for name, circuit in circuits.items():
+            population = circuit.target.population_name
+            if population in nodesets:
+                target = replace(circuit.target, nodeset_name=nodesets[population])
+                circuits[name] = replace(circuit, target=target)
+        self.circuits = MappingProxyType(circuits)
+
+    def resolve_connections(self, aliases):
+        """Resolve aliases and feature restrictions from the original rules for each build."""
+        from neurodamus.target_manager import TargetSpec
+
+        features = self.config.cli_options.restrict_features
+        if Feature.SpontMinis not in features:
+            logging.warning("Disabling SpontMinis (restrict_features)")
+        if Feature.SynConfigure not in features:
+            logging.warning("Disabling SynConfigure (restrict_features)")
+
+        def resolve_target(name):
+            spec = TargetSpec(name, None)
+            spec.population = aliases.get(spec.population, spec.population)
+            return str(spec)
+
+        self.connections = tuple(
+            replace(
+                rule,
+                source=resolve_target(rule.source),
+                destination=resolve_target(rule.destination),
+                spont_minis=rule.spont_minis if Feature.SpontMinis in features else None,
+                synapse_configure=rule.synapse_configure
+                if Feature.SynConfigure in features
+                else None,
+            )
+            for rule in self.config.settings.connections
+        )
 
     def initialize(self):
         """Apply simulator side effects once, before any model-building cycles."""

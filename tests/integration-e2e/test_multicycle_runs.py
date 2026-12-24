@@ -7,7 +7,7 @@ import pytest
 from tests.utils import read_sonata_spike_file
 
 from ..conftest import SIM_DIR, USECASE3
-from neurodamus import Neurodamus
+from neurodamus import Neurodamus, resolve_simulation_config
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [
@@ -23,8 +23,12 @@ def test_v5_sonata_multisteps(capsys, create_tmp_simulation_config_file):
 
     config_file = create_tmp_simulation_config_file
 
-    nd = Neurodamus(config_file, modelbuilding_steps=3)
+    config = resolve_simulation_config(config_file, {"modelbuilding_steps": 3})
+    original_targets = {name: c.target for name, c in config.settings.circuits.items()}
+    nd = Neurodamus(config)
     nd.run()
+    assert {name: c.target for name, c in nd.config.settings.circuits.items()} == original_targets
+    assert any(c.target != original_targets[name] for name, c in nd.runtime.circuits.items())
 
     # compare spikes with refs
     spike_gids = np.array([
