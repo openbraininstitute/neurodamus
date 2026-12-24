@@ -143,6 +143,42 @@ _BASE_EXTRA_CONFIG = {
             },
             },
         }
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file, reference",
+    [pytest.param({"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
+        "target_simulator": "CORENEURON", "run": {"tstop": 2},
+        "inputs": {"pulse": {
+            "module": "pulse", "input_type": "current_clamp", "node_set": "RingA",
+            "delay": 1, "duration": 50, "represents_physical_electrode": True,
+            "amp_start": 10, "width": 1, "frequency": 50,
+        }},
+        "reports": {
+            **({"a_disabled": {
+                "type": "lfp", "cells": "RingA", "enabled": False,
+                "electrodes_file": str(RINGTEST_DIR / "lfp_3elec_ringA.h5"),
+                "dt": 0.1, "start_time": 0, "end_time": 2,
+            }} if disabled else {}),
+            "lfp": {
+                "type": "lfp", "cells": cells,
+                "electrodes_file": str(RINGTEST_DIR / electrodes),
+                "dt": 0.1, "start_time": 0, "end_time": 2,
+            },
+        },
+    }}, reference, id=f"{reference}-{'after-disabled' if disabled else 'single'}")
+     for cells, electrodes, reference in [
+         ("RingA", "lfp_3elec_ringA.h5", "lfp_single_A.h5"),
+         ("RingA_Cell0", "lfp_2elec_ringA_cell0.h5", "lfp_single_B.h5"),
+     ] for disabled in [False, True]],
+    indirect=["create_tmp_simulation_config_file"],
+)
+def test_lfp_configured_electrodes(create_tmp_simulation_config_file, reference, tmp_path):
+    Neurodamus(create_tmp_simulation_config_file).run()
+    actual = ReportReader(tmp_path / "output/lfp.h5")
+    expected = ReportReader(RINGTEST_DIR / "reference/lfp_reports" / reference)
+    assert actual.allclose(expected, rtol=1e-5, atol=1e-8)
+    assert not (tmp_path / "output/a_disabled.h5").exists()
+
+
 def make_extra_config(base, simulator):
     assert base in ["v5_sonata_config", "ringtest_baseconfig"], f"Unsupported base config: {base}"
 
