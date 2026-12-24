@@ -115,10 +115,10 @@ class CompartmentMapping:
 
         # Open LFP electrode readers from reports (validates structure upfront). CoreNEURON numbers
         # the LFP reports in the order report.conf lists them, which holds the enabled reports in
-        # the order of SimConfig.reports, so the readers have to follow the same reports.
+        # the order of SimConfig.settings.reports, so the readers have to follow the same reports.
         readers = [
             LFPFileReader(rep_conf.electrodes_file)
-            for rep_conf in SimConfig.reports.values()
+            for rep_conf in SimConfig.settings.reports.values()
             if rep_conf.type == libsonata.SimulationConfig.Report.Type.lfp and rep_conf.enabled
         ]
 
@@ -172,12 +172,12 @@ class _CoreNEURONConfig:
         We need this file and path for restoring because we cannot recreate it
         from scratch. Only usable when restore exists and is a dir
         """
-        return str(Path(SimConfig.restore) / "report.conf")
+        return str(Path(SimConfig.runtime.restore) / "report.conf")
 
     @property
     def output_root(self):
         """Output root from SimConfig."""
-        return SimConfig.output_root
+        return SimConfig.settings.run.output_root
 
     @property
     def datadir(self):
@@ -192,7 +192,7 @@ class _CoreNEURONConfig:
     @property
     def restore_path(self):
         """Restore root folder"""
-        return SimConfig.restore
+        return SimConfig.runtime.restore
 
     # Instantiates the artificial cell object for CoreNEURON
     # This needs to happen only when CoreNEURON simulation is enabled
@@ -210,9 +210,9 @@ class _CoreNEURONConfig:
         coreneuron.sim_config = f"{self.sim_config_file}"
         # set build_path only if the user explicitly asked with --save
         # in this way we do not create 1_2.dat and time.dat if not needed
-        if SimConfig.save:
+        if SimConfig.runtime.save:
             coreneuron.save_path = self.build_path
-        if SimConfig.restore:
+        if SimConfig.runtime.restore:
             coreneuron.restore_path = self.restore_path
 
         # Model is already written to disk by calling pc.nrncore_write()

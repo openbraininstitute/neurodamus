@@ -46,8 +46,8 @@ def test_lfp_reports(create_tmp_simulation_config_file):
 
     assert Path(CoreConfig.report_config_file_save).exists()
 
-    assert len(SimConfig.reports) == 1
-    rep_name, rep_config = next(iter(SimConfig.reports.items()))
+    assert len(SimConfig.settings.reports) == 1
+    rep_name, rep_config = next(iter(SimConfig.settings.reports.items()))
     assert rep_name == 'lfp_report'
     assert rep_config.type == libsonata.SimulationConfig.Report.Type.lfp
     assert rep_config.cells == 'Mosaic'

@@ -144,7 +144,7 @@ class MComplexLoadBalancer:
         # Save the dt of the simulation and set the dt for calculating the ExperimentalMechComplex
         # to the default value of 0.025
         prev_dt = Neuron.h.dt
-        Neuron.h.dt = SimConfig.default_neuron_dt
+        Neuron.h.dt = SimConfig.runtime.default_neuron_dt
         # ExperimentalMechComplex is a complex routine changing many state vars, and cant be reused
         # Therefore here we create a temporary LoadBalance obj
         lb = Neuron.h.LoadBalance()

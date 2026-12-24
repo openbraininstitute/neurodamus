@@ -17,7 +17,7 @@ from scipy.signal import find_peaks
 from tests import utils
 from tests.conftest import RINGTEST_DIR
 
-from neurodamus.io.sonata_config import SonataConfig
+from neurodamus.io.sonata_config import _SonataLoader
 from neurodamus.io.synapse_reader import SonataReader
 from neurodamus import Neurodamus
 from neurodamus.node import Node
@@ -605,16 +605,16 @@ def unset_weights(monkeypatch):
     libsonata gives an override without weight the weight 1, until
     openbraininstitute/libsonata#76 leaves it unset (None).
     """
-    parsed_connects = SonataConfig.parsedConnects
+    parsed_connects = _SonataLoader.load_connection_overrides
 
     def without_weights(self):
-        conns = parsed_connects.fget(self)
+        conns = parsed_connects(self)
         for conn in conns:
             if conn.name.startswith("unset"):
                 conn.weight = None
         return conns
 
-    monkeypatch.setattr(SonataConfig, "parsedConnects", property(without_weights))
+    monkeypatch.setattr(_SonataLoader, "load_connection_overrides", without_weights)
 
 
 @pytest.mark.parametrize(("create_tmp_simulation_config_file", "weights"), [

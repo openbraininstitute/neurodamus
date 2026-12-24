@@ -30,13 +30,13 @@ def test_eager_caching():
         weight=1.0,
         modoverride="GluSynapse",
     )
-    SimConfig.connections.append(CONN_plast)
+    SimConfig.settings.connections.append(CONN_plast)
     # init_I_E
     CONN_i2e = ConnectionOverride(
         name="init_I_E", source="pre_L5_BC", destination="post_L5_PC", weight=1.0
     )
-    SimConfig.connections.append(CONN_i2e)
-    assert len(SimConfig.connections) == 2
+    SimConfig.settings.connections.append(CONN_i2e)
+    assert len(SimConfig.settings.connections) == 2
 
     # setup sim
     n.load_targets()

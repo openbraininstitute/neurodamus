@@ -1,18 +1,13 @@
 import logging
 import os
 import sys
-from pathlib import Path
-from time import strftime
 
 from ._engine import EngineBase
 from ._mpi import MPI
 from ._neuron import _Neuron
-from .configuration import GlobalConfig
-from neurodamus import __version__
-from neurodamus.utils.logging import log_stage, log_verbose, setup_logging
+from neurodamus.utils.logging import log_verbose
 
 HOCLIB = "neurodamus"  # neurodamus.hoc should be in HOC_LIBRARY_PATH.
-LOG_FILENAME = "pydamus_{}.log".format(strftime("%Y-%m-%d_%Hh%M"))
 
 
 class _NeuronWrapper(_Neuron):
@@ -30,20 +25,11 @@ class _NeuronWrapper(_Neuron):
         return self._h
 
     @classmethod
-    def _init(cls, log_filename=LOG_FILENAME, log_use_color=True):
+    def _init(cls):
         if cls._pc is not None:
             return
         # Neurodamus requires MPI. We still respect NEURON_INIT_MPI though
         _Neuron._init(int(os.environ.get("NEURON_INIT_MPI", "1")))  # if needed, sets cls._h
-
-        # Init logging
-        log_filename = log_filename or LOG_FILENAME
-        if MPI.rank == 0:
-            Path(log_filename).parent.mkdir(exist_ok=True, parents=True)
-            open(log_filename, "w", encoding="utf-8").close()  # Truncate
-        MPI.barrier()  # Sync so that all processes see the file
-        setup_logging(GlobalConfig.verbosity, log_filename, MPI.rank, use_color=log_use_color)
-        log_stage(f"Initializing Neurodamus ({__version__}) Logfile: {log_filename}")
 
         # Load mods if not available
         cls._load_nrnmechlibs()
@@ -108,8 +94,8 @@ class _NeuronWrapper(_Neuron):
         self._pc or self._init()
         return self._pc
 
-    def init(self, **kwargs):
-        self._pc or self._init(**kwargs)
+    def init(self):
+        self._pc or self._init()
 
 
 # Singleton

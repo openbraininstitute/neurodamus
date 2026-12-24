@@ -16,7 +16,7 @@ from .core import (
     mpi_no_errors,
 )
 from .core.configuration import ConfigurationError, GlobalConfig, LogLevel
-from .io.sonata_config import ConnectionTypes
+from .io.population_config import ConnectionTypes, PopulationLocation
 from .io.synapse_reader import SonataReader, SynapseParameters
 from .metype import BaseCell
 from .morphio_wrapper import MorphIOWrapper
@@ -394,17 +394,22 @@ class GlioVascularManager(ConnectionManagerBase):
         self._astro_ids = self._cell_manager.local_nodes.gids(raw_gids=True)
         self._gid_offset = self._cell_manager.local_nodes.offset
 
-    def open_edge_location(self, sonata_source, circuit_conf, **__):
-        logging.info("GlioVascular sonata file %s", sonata_source)
-        # sonata files can have multiple populations. In building we only use one
-        # per file, hence this two lines below to access the first and only pop in
-        # the file
-        edge_file, *pop = sonata_source.split(":")
-        storage = libsonata.EdgeStorage(edge_file)
-        pop_name = pop[0] if pop else next(iter(storage.population_names))
+    def validate_configuration(self, config):
+        """A reused manager must retain the same unique vasculature population."""
+        if config.vasculature_path != self.circuit_conf.vasculature_path:
+            raise ConfigurationError(
+                "GlioVascular projections sharing a manager require the same vasculature file"
+            )
+
+    def open_edge_location(self, location: PopulationLocation, *, src_pop_name=None):
+        logging.info(
+            "GlioVascular SONATA file %s, population %s", location.file, location.population
+        )
+        storage = libsonata.EdgeStorage(location.file)
+        pop_name = location.population or next(iter(storage.population_names))
         self._gliovascular = storage.open_population(pop_name)
 
-        storage = libsonata.NodeStorage(circuit_conf.vasculature_path)
+        storage = libsonata.NodeStorage(self.circuit_conf.vasculature_path)
         pop_name = next(iter(storage.population_names))
         self._vasculature = storage.open_population(pop_name)
 

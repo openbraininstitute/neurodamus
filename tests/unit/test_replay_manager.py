@@ -137,8 +137,8 @@ def test_error_replay_format():
 def test_sonata_parse_synapse_replay_input(create_tmp_simulation_config):
     SimConfig.init(create_tmp_simulation_config, {})
 
-    assert len(SimConfig.stimuli) == 1
-    spikes_replay = SimConfig.stimuli[0]
+    assert len(SimConfig.settings.stimuli) == 1
+    spikes_replay = SimConfig.settings.stimuli[0]
     assert spikes_replay["Target"] == "RingB"
     assert spikes_replay["Mode"] == "Current"
     assert spikes_replay["Pattern"] == "SynapseReplay"

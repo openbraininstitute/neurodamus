@@ -28,7 +28,7 @@ def test_input_resistance():
         "Name": "relativeOU",
         "Target": "L5_5cells"
     }
-    SimConfig.stimuli.append(STIM_relativeOU)
+    SimConfig.settings.stimuli.append(STIM_relativeOU)
 
     # setup sim
     n.load_targets()
@@ -83,7 +83,7 @@ def test_input_resistance_2():
         "Name": "relativeSN",
         "Target": "L5_5cells"
     }
-    SimConfig.stimuli.append(STIM_relativeSN)
+    SimConfig.settings.stimuli.append(STIM_relativeSN)
 
     # setup sim
     n.load_targets()

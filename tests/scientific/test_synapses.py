@@ -37,7 +37,7 @@ def test_synapses_params():
         modoverride= "GluSynapse",
         weight=conn_weight,
     )
-    SimConfig.connections.append(CONN_plast)
+    SimConfig.settings.connections.append(CONN_plast)
     # init_I_E
     CONN_i2e = ConnectionOverride(
         name="init_I_E",
@@ -45,7 +45,7 @@ def test_synapses_params():
         destination="post_L5_PC",
         weight=conn_weight,
     )
-    SimConfig.connections.append(CONN_i2e)
+    SimConfig.settings.connections.append(CONN_i2e)
 
     # setup sim
     n.load_targets()
@@ -86,7 +86,7 @@ def test_synapses_params():
         "gmax_NMDA",
     ]
 
-    location = n._sonata_circuits[pop1].inner_edge
+    location = n._sonata_circuits[pop1].inner_edge.location
     edges_file, edge_pop = location.file, location.population
     storage = libsonata.EdgeStorage(edges_file)
     edge_pop = storage.open_population(edge_pop)
@@ -119,7 +119,7 @@ def test_synapses_params():
 
     for df in dfs.values():
         tmp = wrapU(df["u_syn"], df["u_hill_coefficient"])
-        SynapseParameters._patch_scale_U_param(tmp, SimConfig.extracellular_calcium, [])
+        SynapseParameters._patch_scale_U_param(tmp, SimConfig.settings.conditions.extracellular_calcium, [])
         df["u_syn"] = tmp.U
 
     # 2) get values from NEURON

@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .connection import Connection, ReplayMode
-from .core import MPI, NeuronWrapper as Nd, ProgressBarRank0 as ProgressBar, run_only_rank0
+from .core import MPI, NeuronWrapper as Nd, ProgressBarRank0 as ProgressBar
 from .core.configuration import ConfigurationError, GlobalConfig, SimConfig
-from .io.sonata_config import ConnectionTypes
+from .io.population_config import ConnectionTypes
 from .io.synapse_reader import SonataReader
 from .target_manager import TargetManager, TargetSpec
 from .utils import compat
@@ -23,6 +23,7 @@ from .utils.pyutils import bin_search, gen_ranges
 from .utils.timeit import timeit
 
 if TYPE_CHECKING:
+    from .io.population_config import PopulationLocation
     from .utils.memory import DryRunStats
 
 
@@ -234,19 +235,9 @@ class ConnectionManagerBase:
         name = self.__class__.__name__
         return f"<{name:s} | {self._src_cell_manager!s:s} -> {self._cell_manager!s:s}>"
 
-    def open_edge_location(self, syn_source, _circuit_conf, **kw):
-        edge_file, *pop = syn_source.split(":")
-        pop_name = pop[0] if pop else None
-        return self.open_synapse_file(edge_file, pop_name, **kw)
-
-    def open_synapse_file(self, synapse_file, edge_population, *, src_pop_name=None, **_kw):
-        """Initializes a reader for Synapses config objects and associated population
-
-        Args:
-            synapse_file: The nrn/edge file. For old nrn files it may be a dir.
-            edge_population: The population of the edges
-            src_name: The source pop name, normally matching that of the source cell manager
-        """
+    def open_edge_location(self, location: PopulationLocation, *, src_pop_name=None):
+        """Open the explicitly selected SONATA file and population."""
+        synapse_file, edge_population = location.file, location.population
         if not ospath.exists(synapse_file):
             raise ConfigurationError(f"Connectivity (Edge) file not found: {synapse_file}")
         if ospath.isdir(synapse_file):
@@ -266,7 +257,9 @@ class ConnectionManagerBase:
     def _open_synapse_file(self, synapse_file, pop_name):
         logging.debug("Opening Synapse file %s, population: %s", synapse_file, pop_name)
         return self.SynapseReader(
-            synapse_file, pop_name, extracellular_calcium=SimConfig.extracellular_calcium
+            synapse_file,
+            pop_name,
+            extracellular_calcium=SimConfig.settings.conditions.extracellular_calcium,
         )
 
     def _init_conn_population(self, src_pop_name):
@@ -398,7 +391,7 @@ class ConnectionManagerBase:
 
         matching_conns = [
             conn
-            for conn in SimConfig.connections
+            for conn in SimConfig.settings.connections
             if self._target_manager.pathways_overlap(conn, this_pathway)
         ]
         disconnects = [
@@ -596,7 +589,7 @@ class ConnectionManagerBase:
             syns_params = syns_params[syns_params["synType"] != syn_type_restrict]
         if len(syns_params) == 0:
             return
-        if SimConfig.crash_test_mode:
+        if SimConfig.cli_options.crash_test:
             cur_conn.add_single(self._cell_manager, syns_params[0], base_id)
         else:
             cur_conn.add_synapses(self._target_manager, syns_params, base_id)
@@ -1010,38 +1003,6 @@ def _sets_nonzero_weight(conn_conf):
     return conn_conf.weight is not None and not np.isclose(conn_conf.weight, 0.0)
 
 
-def edge_node_pop_names(edge_file, edge_pop_name, src_pop_name=None, dst_pop_name=None) -> tuple:
-    """Find the node populations names.
-
-    Args:
-        edge_file: The edge file to extract the population names from
-        edge_pop_name: The name of the edge population
-    Returns: tuple of the src-dst population names.
-    """
-    src_dst_pop_names = _edge_meta_get_node_populations(edge_file, edge_pop_name)
-    if src_dst_pop_names:
-        if src_pop_name is None:
-            src_pop_name = src_dst_pop_names[0]
-        if dst_pop_name is None:
-            dst_pop_name = src_dst_pop_names[1]
-    return src_pop_name, dst_pop_name
-
-
-@run_only_rank0
-def _edge_meta_get_node_populations(edge_file, edge_pop_name) -> tuple:
-    import libsonata
-
-    edge_storage = libsonata.EdgeStorage(edge_file)
-    if not edge_pop_name:
-        assert len(edge_storage.population_names) == 1, (
-            "multi-population edges require manual selection"
-        )
-        edge_pop_name = next(iter(edge_storage.population_names))
-
-    edge_pop = edge_storage.open_population(edge_pop_name)
-    return (edge_pop.source, edge_pop.target)
-
-
 # ######################################################################
 # SynapseRuleManager
 # ######################################################################
@@ -1061,22 +1022,6 @@ class SynapseRuleManager(ConnectionManagerBase):
     """
 
     CONNECTIONS_TYPE = ConnectionTypes.Synaptic
-
-    def __init__(self, circuit_conf, target_manager, cell_manager, src_cell_manager=None, **kw):
-        """Initializes a Connection/Edge manager for standard METype synapses
-
-        Args:
-            circuit_conf: The configuration object/dict
-            target_manager: The (hoc-level) target manager
-            cell_manager: The destination cell population manager
-            src_cell_manager: The source cell population manager [Default: same as destination]
-        """
-        super().__init__(circuit_conf, target_manager, cell_manager, src_cell_manager, **kw)
-        # SynapseRuleManager opens synapse file and init populations
-        inner_edge = getattr(circuit_conf, "inner_edge", None)
-        if inner_edge is not None:
-            logging.info("Init %s. Options: %s", type(self).__name__, kw)
-            self.open_edge_location(str(inner_edge), circuit_conf, **kw)
 
     def finalize(self, base_seed=0, **kwargs):
         """Create the actual synapses and netcons. See super() docstring"""
