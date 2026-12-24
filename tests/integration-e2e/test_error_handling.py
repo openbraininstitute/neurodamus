@@ -1,13 +1,16 @@
+from dataclasses import replace
+
 import pytest
 
-from neurodamus import Node
+from neurodamus import Node, resolve_simulation_config
 
 
 def test_handling_neuron_exceptions(USECASE3):
-    SONATA_CONF_FILE = str(USECASE3 / "simulation_sonata.json")
-    n = Node(SONATA_CONF_FILE)
+    config = resolve_simulation_config(USECASE3 / "simulation_sonata.json")
+    circuits = dict(config.settings.circuits)
+    circuits["NodeA"] = replace(circuits["NodeA"], morphologies_dir=str(USECASE3 / "dummy_err_dir"))
+    n = Node(replace(config, settings=replace(config.settings, circuits=circuits)))
     n.load_targets()
-    n.config.settings.circuits["NodeA"].morphologies_dir = str(USECASE3 / "dummy_err_dir")
     with pytest.raises(
         RuntimeError, match="Error from NEURON loading Gid .: emodel: .*, morph: .*"
     ):

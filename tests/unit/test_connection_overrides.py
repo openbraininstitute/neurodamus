@@ -7,6 +7,7 @@ https://sonata-extension.readthedocs.io/en/latest/sonata_simulation.html#connect
 import json
 import logging
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import h5py
@@ -608,11 +609,10 @@ def unset_weights(monkeypatch):
     parsed_connects = _SonataLoader.load_connection_overrides
 
     def without_weights(self):
-        conns = parsed_connects(self)
-        for conn in conns:
-            if conn.name.startswith("unset"):
-                conn.weight = None
-        return conns
+        return tuple(
+            replace(conn, weight=None) if conn.name.startswith("unset") else conn
+            for conn in parsed_connects(self)
+        )
 
     monkeypatch.setattr(_SonataLoader, "load_connection_overrides", without_weights)
 

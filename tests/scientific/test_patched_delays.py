@@ -1,10 +1,11 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from neurodamus.core.configuration import GlobalConfig, LogLevel
 from neurodamus.io.sonata_config import ConnectionOverride
-from neurodamus.node import Node
+from neurodamus import Node, resolve_simulation_config
 from neurodamus.core import NeuronWrapper as Nd
 
 SIM_DIR = Path(__file__).parent.parent.absolute() / "simulations" / "sscx-v7-plasticity"
@@ -19,7 +20,7 @@ def test_eager_caching():
 
     # create Node from config
     GlobalConfig.verbosity = LogLevel.VERBOSE
-    n = Node(str(CONFIG_FILE))
+    config = resolve_simulation_config(str(CONFIG_FILE))
 
     # append Connection blocks programmatically
     # plasticity
@@ -30,12 +31,12 @@ def test_eager_caching():
         weight=1.0,
         modoverride="GluSynapse",
     )
-    n.config.settings.connections.append(CONN_plast)
     # init_I_E
     CONN_i2e = ConnectionOverride(
         name="init_I_E", source="pre_L5_BC", destination="post_L5_PC", weight=1.0
     )
-    n.config.settings.connections.append(CONN_i2e)
+    connections = (*config.settings.connections, CONN_plast, CONN_i2e)
+    n = Node(replace(config, settings=replace(config.settings, connections=connections)))
     assert len(n.config.settings.connections) == 2
 
     # setup sim

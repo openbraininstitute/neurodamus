@@ -3,7 +3,7 @@
 import json
 import subprocess
 import sys
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from types import SimpleNamespace
 
 import libsonata
@@ -129,7 +129,9 @@ def test_nodes_own_distinct_settings_and_managers(tmp_path):
     assert second.core_config.output_root == str(tmp_path / "second")
     assert first.target_manager.config is first.config
     assert second.circuits.global_manager.config is second.config
-    first.config.settings.circuits["RingA"].target.nodeset_name = "cycle1"
+    first.runtime.set_cycle_targets({"RingA": "cycle1"})
+    assert first.runtime.circuits["RingA"].target.nodeset_name == "cycle1"
+    assert first.config.settings.circuits["RingA"].target.nodeset_name == "Mosaic"
     assert second.config.settings.circuits["RingA"].target.nodeset_name == "Mosaic"
 
 
@@ -201,8 +203,65 @@ def test_node_accepts_snapshot_without_mutating_it(tmp_path):
     assert node.config.settings.circuits["RingA"].detailed_axon
     assert node._dump_cell_state_gids == [2, 3, 4]
     assert base.cli_options.dump_cell_state is None
-    node.config.settings.circuits["RingA"].target.nodeset_name = "cycle2"
+    node.runtime.set_cycle_targets({"RingA": "cycle2"})
+    assert node.runtime.circuits["RingA"].target.nodeset_name == "cycle2"
+    node.runtime.set_cycle_targets({"RingB": "cycle3"})
+    assert node.runtime.circuits["RingA"].target.nodeset_name == "Mosaic"
+    assert node.runtime.circuits["RingB"].target.nodeset_name == "cycle3"
     assert base.settings.circuits["RingA"].target.nodeset_name == "Mosaic"
+
+
+def test_frozen_collections_and_runtime_connections():
+    config = resolve_simulation_config(
+        simulation(
+            connection_overrides=[
+                {
+                    "name": "rule",
+                    "source": "RingA",
+                    "target": "RingB",
+                    "weight": 0.7,
+                    "spont_minis": 5,
+                    "synapse_configure": "%s.e_GABAA = -82.0",
+                }
+            ]
+        ),
+        {"restrict_features": []},
+    )
+    settings = config.settings
+    (rule,) = settings.connections
+    with pytest.raises(FrozenInstanceError):
+        rule.weight = 1
+    with pytest.raises(FrozenInstanceError):
+        settings.circuits["RingA"].models_dir = "different"
+    for mapping in (settings.circuits, settings.reports, settings.beta_features):
+        with pytest.raises(TypeError):
+            mapping["new"] = None
+    for sequence in (settings.connections, settings.projections, settings.modifications):
+        assert isinstance(sequence, tuple)
+
+    runtime = SimulationRuntime(config)
+    runtime.resolve_connections({None: "first"})
+    assert runtime.connections[0].source == "first:RingA"
+    assert runtime.connections[0].spont_minis is None
+    assert runtime.connections[0].synapse_configure is None
+    runtime.resolve_connections({None: "second"})
+    assert runtime.connections[0].source == "second:RingA"
+    assert rule.source == "RingA"
+    assert rule.spont_minis == 5
+    assert rule.synapse_configure == "%s.e_GABAA = -82.0"
+
+
+def test_snapshot_detaches_nested_collections():
+    source = resolve_simulation_config(simulation()).settings
+    features = {"nested": {"items": [1, 2]}}
+    circuits = dict(source.circuits)
+    snapshot = replace(source, beta_features=features, circuits=circuits)
+    features["nested"]["items"].append(3)
+    circuits.clear()
+    assert snapshot.beta_features["nested"]["items"] == (1, 2)
+    assert "RingA" in snapshot.circuits
+    with pytest.raises(TypeError):
+        snapshot.beta_features["nested"]["items"] = ()
 
 
 def test_each_edge_is_normalized_once_and_recurrent_edges_are_not_lost(monkeypatch):

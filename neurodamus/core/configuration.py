@@ -5,7 +5,6 @@ import os
 import re
 from collections import defaultdict
 from collections.abc import Generator
-from copy import deepcopy
 from dataclasses import dataclass, field, fields, replace
 from enum import Enum
 from pathlib import Path
@@ -130,9 +129,15 @@ class CliOptions:
         def __contains__(self, _) -> bool:
             return True
 
-    restrict_features: object = field(default_factory=NoRestriction)
-    restrict_node_populations: object = field(default_factory=NoRestriction)
+    restrict_features: frozenset[Feature] | NoRestriction = field(default_factory=NoRestriction)
+    restrict_node_populations: frozenset[str] | NoRestriction = field(default_factory=NoRestriction)
     restrict_connectivity: int = 0  # no restriction, 1 to disable projections, 2 to disable all
+
+    def __post_init__(self):
+        for key in ("restrict_features", "restrict_node_populations"):
+            restriction = getattr(self, key)
+            if not isinstance(restriction, self.NoRestriction):
+                object.__setattr__(self, key, frozenset(restriction))
 
 
 class LoadBalanceMode(Enum):
@@ -272,9 +277,6 @@ def apply_cli_overrides(config: "SimulationConfig", overrides: dict) -> "Simulat
     """
     names = {f.name for f in fields(CliOptions)}
     changes = {k: v for k, v in overrides.items() if k in names and v is not None}
-    for key in ("restrict_features", "restrict_node_populations"):
-        if key in changes:
-            changes[key] = frozenset(changes[key])
     options = replace(config.cli_options, **changes)
     source = config.settings
     simulator = source.run.simulator
@@ -289,16 +291,8 @@ def apply_cli_overrides(config: "SimulationConfig", overrides: dict) -> "Simulat
     if output is None:
         raise ConfigurationError("'OutputRoot' configuration not set")
     run = replace(source.run, simulator=simulator, output_root=str(Path(source.base_path) / output))
-    # Cycle targets, connection aliases and stimulus parameters are mutable during a run.
     settings = replace(
-        source,
-        run=run,
-        circuits=_select_engines(source.circuits, options.keep_axon),
-        connections=[replace(conn) for conn in source.connections],
-        projections=list(source.projections),
-        reports=dict(source.reports),
-        modifications=list(source.modifications),
-        beta_features=deepcopy(source.beta_features),
+        source, run=run, circuits=_select_engines(source.circuits, options.keep_axon)
     )
     result = replace(config, settings=settings, cli_options=options)
     return _resolve_execution(result)
@@ -306,11 +300,7 @@ def apply_cli_overrides(config: "SimulationConfig", overrides: dict) -> "Simulat
 
 @dataclass(frozen=True)
 class SimulationConfig:
-    """Frozen configuration snapshot without simulator objects.
-
-    CLI, run and execution options are immutable. Cycle targets and model-building
-    payloads are mutable and copied when applying options for another run.
-    """
+    """Immutable simulation description. Cycle targets and aliases belong to the runtime."""
 
     settings: LoadedSimulationConfig
     source_path: str | None = None
@@ -392,38 +382,30 @@ class SimulationConfig:
             outdir.mkdir(parents=True, exist_ok=True)
         return str(outdir)
 
-    def update_connection_blocks(self, alias):
-        """Convert source destination to real population names
-
-        Args:
-            alias: A dict associating alias->real_name's
-        """
-        from neurodamus.target_manager import TargetSpec  # avoid cyclic deps
-
-        restrict_features = self.cli_options.restrict_features
-        if Feature.SpontMinis not in restrict_features:
-            logging.warning("Disabling SpontMinis (restrict_features)")
-        if Feature.SynConfigure not in restrict_features:
-            logging.warning("Disabling SynConfigure (restrict_features)")
-
-        def update_item(conn, item):
-            src_spec = TargetSpec(getattr(conn, item), None)
-            src_spec.population = alias.get(src_spec.population, src_spec.population)
-            setattr(conn, item, str(src_spec))
-
-        for conn in self.settings.connections:
-            update_item(conn, "source")
-            update_item(conn, "destination")
-            if Feature.SpontMinis not in restrict_features:
-                conn.spont_minis = None
-            if Feature.SynConfigure not in restrict_features:
-                conn.synapse_configure = None
-
     def check_connections_configure(self, target_manager):
         check_connections_configure(self, target_manager)  # top_level
 
-    def check_cell_requirements(self, target_manager):
-        _input_resistance(self, target_manager)
+    def cell_requirements(self, target_manager) -> dict[str, set[str]]:
+        """Derive dynamic cell properties required by relative conductance inputs."""
+        requirements = {}
+        prop = "@dynamics:input_resistance"
+        inputs = libsonata.SimulationConfig
+        for stim in self.settings.stimuli.values():
+            if stim.input_type != inputs.InputBase.InputType.conductance or not isinstance(
+                stim, (inputs.RelativeShotNoise, inputs.RelativeOrnsteinUhlenbeck)
+            ):
+                continue
+            populations = (
+                target_manager.get_target(stim.node_set).population_names
+                if stim.node_set is not None
+                else [target_manager.get_compartment_set(stim.compartment_set).population]
+            )
+            for population in populations:
+                requirements.setdefault(population, set()).add(prop)
+                log_verbose(
+                    "[cell] %s (%s:%s)", prop, population, stim.node_set or stim.compartment_set
+                )
+        return requirements
 
 
 def _loadbal_mode(config: SimulationConfig):
@@ -501,7 +483,6 @@ def _select_engines(circuits, keep_axon):
             circuit,
             engine=engine,
             detailed_axon=keep_axon and engine is default,
-            target=replace(circuit.target),
         )
     return dict(
         sorted(resolved.items(), key=lambda item: (item[1].engine.CircuitPrecedence, item[0]))
@@ -962,22 +943,3 @@ def check_connections_configure(config: SimulationConfig, target_manager) -> Non
     _display_override_chains(processed_conn_blocks, config_assignment)
     _check_global_vars(conn_configure_global_vars)
     _check_weight0_overrides(zero_weight_conns)
-
-
-def _input_resistance(config: SimulationConfig, target_manager):
-    prop = "@dynamics:input_resistance"
-    inputs = libsonata.SimulationConfig
-    for stim in config.settings.stimuli.values():
-        if stim.input_type == inputs.InputBase.InputType.conductance and isinstance(
-            stim, (inputs.RelativeShotNoise, inputs.RelativeOrnsteinUhlenbeck)
-        ):
-            target_or_cs_name = stim.node_set or stim.compartment_set
-            # NOTE: use target_manager to read the population names of hoc or NodeSet targets
-            population_names = (
-                target_manager.get_target(target_or_cs_name).population_names
-                if stim.node_set is not None
-                else [target_manager.get_compartment_set(target_or_cs_name).population]
-            )
-            for population in population_names:
-                target_manager.runtime.cell_requirements.setdefault(population, set()).add(prop)
-                log_verbose(f"[cell] {prop} ({population}:{target_or_cs_name})")

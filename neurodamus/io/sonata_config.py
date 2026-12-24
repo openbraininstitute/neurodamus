@@ -4,7 +4,7 @@ import json
 import logging
 import os.path
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 
 import libsonata
@@ -18,16 +18,16 @@ from .population_config import (
 )
 
 
-@dataclass
+@dataclass(frozen=True)
 class ConnectionOverride:
-    """Python-side mutable version of SimulationConfig.ConnectionOverride."""
+    """A connection rule before runtime population alias resolution."""
 
     name: str
     source: str
     destination: str
     weight: float | None
     spont_minis: float | None = None
-    synapse_configure: dict | None = None
+    synapse_configure: str | None = None
     modoverride: str | None = None
     synapse_delay_override: float | None = None
     delay: float | None = None
@@ -95,6 +95,15 @@ class EField:
     ramp_down_time: float  # duration during which amplitude ramps down linearly to 0, in ms
 
 
+def _freeze_json(value):
+    """Take an immutable snapshot of arbitrary SONATA beta feature values."""
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _freeze_json(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_json(item) for item in value)
+    return value
+
+
 @dataclass(frozen=True)
 class LoadedSimulationConfig:
     """Normalized configuration data, before CLI overrides or runtime setup.
@@ -106,30 +115,37 @@ class LoadedSimulationConfig:
     base_path: str
     run: RunConfig
     conditions: libsonata.SimulationConfig.Conditions
-    circuits: dict[str, NodePopulationConfig]
-    projections: list[EdgePopulationConfig]
-    connections: list[ConnectionOverride]
+    circuits: Mapping[str, NodePopulationConfig]
+    projections: tuple[EdgePopulationConfig, ...]
+    connections: tuple[ConnectionOverride, ...]
     stimuli: Mapping[str, libsonata.SimulationConfig.InputBase]
-    reports: dict
-    modifications: list
-    beta_features: dict
+    reports: Mapping[str, libsonata.SimulationConfig.Report]
+    modifications: tuple[libsonata.SimulationConfig.ModificationBase, ...]
+    beta_features: Mapping[str, object]
+
+    def __post_init__(self):
+        # Copy the backing dictionaries so callers cannot mutate the snapshot via
+        # references they retained, including when using dataclasses.replace().
+        for name in ("circuits", "stimuli", "reports"):
+            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
+        for name in ("projections", "connections", "modifications"):
+            object.__setattr__(self, name, tuple(getattr(self, name)))
+        object.__setattr__(self, "beta_features", _freeze_json(self.beta_features))
 
 
 def load_simulation_config(sim_config: libsonata.SimulationConfig) -> LoadedSimulationConfig:
     """Load the circuit and normalize both SONATA configurations exactly once."""
     loader = _SonataLoader(sim_config)
-    circuits = loader.load_node_populations()
+    circuits, projections = _classify_edges(loader.load_node_populations(), loader.iter_edges())
     return LoadedSimulationConfig(
         base_path=sim_config.base_path,
         run=loader.load_run(),
         conditions=sim_config.conditions,
         circuits=circuits,
-        projections=_classify_edges(circuits, loader.iter_edges()),
+        projections=projections,
         connections=loader.load_connection_overrides(),
         # Injection order affects numerical results. Never sort inputs like reports.
-        stimuli=MappingProxyType(
-            {name: sim_config.input(name) for name in sim_config.list_input_names}
-        ),
+        stimuli={name: sim_config.input(name) for name in sim_config.list_input_names},
         reports=loader.load_reports(),
         modifications=sim_config.conditions.modifications(),
         beta_features=sim_config.beta_features,
@@ -138,21 +154,21 @@ def load_simulation_config(sim_config: libsonata.SimulationConfig) -> LoadedSimu
 
 def _classify_edges(circuits, edges):
     """Keep the first qualifying edge per node population in SONATA order."""
-    named_inner = {f"{name}__{name}__chemical": circuit for name, circuit in circuits.items()}
+    named_inner = {f"{name}__{name}__chemical": name for name in circuits}
     projections = []
     for edge in edges:
-        circuit = named_inner.get(edge.location.population)
+        name = named_inner.get(edge.location.population)
         if (
-            circuit is None
+            name is None
             and edge.file_source == edge.file_target
             and edge.connection_type in {ConnectionTypes.Synaptic, ConnectionTypes.PointProcess}
         ):
-            circuit = circuits.get(edge.file_source)
-        if circuit is not None and circuit.inner_edge is None:
-            circuit.inner_edge = edge
+            name = edge.file_source
+        if name in circuits and circuits[name].inner_edge is None:
+            circuits[name] = replace(circuits[name], inner_edge=edge)
         else:
             projections.append(edge)
-    return projections
+    return circuits, tuple(projections)
 
 
 class _SonataLoader:
@@ -196,24 +212,22 @@ class _SonataLoader:
         def make_circuit(nodes_file, node_pop_name, population_info):
             if not os.path.isabs(nodes_file):
                 nodes_file = os.path.join(os.path.dirname(self._sim_conf.network), nodes_file)
+            node_prop = self._circuit_conf.node_population_properties(node_pop_name)
+            directory = node_prop.morphologies_dir
+            morphology_format = "h5" if node_prop.type == "astrocyte" else "swc"
+            alternatives = node_prop.alternate_morphology_formats or {}
+            if "neurolucida-asc" in alternatives:
+                directory, morphology_format = alternatives["neurolucida-asc"], "asc"
+            elif "h5v1" in alternatives:
+                directory, morphology_format = alternatives["h5v1"], "h5"
             circuit_config = NodePopulationConfig(
                 location=PopulationLocation(nodes_file, node_pop_name),
                 target=PopulationTarget(simulation_nodeset_name, node_pop_name),
                 population_type=population_info.get("type"),
+                morphologies_dir=directory,
+                morphology_format=morphology_format,
+                models_dir=node_prop.biophysical_neuron_models_dir,
             )
-            node_prop = self._circuit_conf.node_population_properties(node_pop_name)
-            circuit_config.morphologies_dir = node_prop.morphologies_dir
-            circuit_config.morphology_format = "h5" if node_prop.type == "astrocyte" else "swc"
-            circuit_config.models_dir = node_prop.biophysical_neuron_models_dir
-            if node_prop.alternate_morphology_formats:
-                if "neurolucida-asc" in node_prop.alternate_morphology_formats:
-                    circuit_config.morphologies_dir = node_prop.alternate_morphology_formats[
-                        "neurolucida-asc"
-                    ]
-                    circuit_config.morphology_format = "asc"
-                elif "h5v1" in node_prop.alternate_morphology_formats:
-                    circuit_config.morphologies_dir = node_prop.alternate_morphology_formats["h5v1"]
-                    circuit_config.morphology_format = "h5"
             logging.debug("Circuit config for node pop '%s': %s", node_pop_name, circuit_config)
             return circuit_config
 

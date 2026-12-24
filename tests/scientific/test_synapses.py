@@ -1,4 +1,5 @@
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import libsonata
@@ -10,7 +11,7 @@ from neurodamus.core import NeuronWrapper as Nd
 from neurodamus.core.configuration import GlobalConfig, LogLevel
 from neurodamus.io.sonata_config import ConnectionOverride
 from neurodamus.io.synapse_reader import SynapseParameters
-from neurodamus.node import Node
+from neurodamus import Node, resolve_simulation_config
 from neurodamus.utils.logging import log_verbose
 
 USECASE3 = Path(__file__).parent.parent.absolute() / "simulations" / "usecase3"
@@ -25,7 +26,7 @@ def test_synapses_params():
     # create Node from config
     GlobalConfig.verbosity = LogLevel.VERBOSE
     config_file = str(SSCX_V7 / "simulation_config_base.json")
-    n = Node(config_file)
+    config = resolve_simulation_config(config_file)
     conn_weight = 0.8  # for testing
 
     # append Connection blocks programmatically
@@ -37,7 +38,6 @@ def test_synapses_params():
         modoverride= "GluSynapse",
         weight=conn_weight,
     )
-    n.config.settings.connections.append(CONN_plast)
     # init_I_E
     CONN_i2e = ConnectionOverride(
         name="init_I_E",
@@ -45,7 +45,8 @@ def test_synapses_params():
         destination="post_L5_PC",
         weight=conn_weight,
     )
-    n.config.settings.connections.append(CONN_i2e)
+    connections = (*config.settings.connections, CONN_plast, CONN_i2e)
+    n = Node(replace(config, settings=replace(config.settings, connections=connections)))
 
     # setup sim
     n.load_targets()
