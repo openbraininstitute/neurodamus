@@ -46,14 +46,12 @@ from .core import (
 from .core._engine import EngineBase
 from .core._shmutils import SHMUtil
 from .core.configuration import (
-    CircuitConfig,
     ConfigurationError,
     Feature,
     GlobalConfig,
     SimConfig,
     _SimConfig,
     get_debug_cell_gids,
-    make_circuit_config,
 )
 from .core.coreneuron_configuration import (
     CompartmentMapping,
@@ -82,6 +80,7 @@ from neurodamus.core.coreneuron_report_config import (
     coreneuron_report_name,
 )
 from neurodamus.core.coreneuron_simulation_config import CoreSimulationConfig
+from neurodamus.io.population_config import NodePopulationConfig
 from neurodamus.stimulus_manager import SpatiallyUniformEField
 from neurodamus.utils.pyutils import CumulativeError, rmtree
 
@@ -130,20 +129,20 @@ class CircuitManager:
 
     def _new_virtual_node_manager(self, circuit):
         """Instantiate a new virtual node manager explicitly."""
-        pop = libsonata.NodeStorage(circuit.CellLibraryFile).open_population(circuit.PopulationName)
-        virtual_cell_manager = VirtualCellPopulation(circuit.PopulationName, list(range(pop.size)))
-        self.virtual_node_managers[circuit.PopulationName] = virtual_cell_manager
+        pop = libsonata.NodeStorage(circuit.nodes_file).open_population(circuit.population_name)
+        virtual_cell_manager = VirtualCellPopulation(circuit.population_name, list(range(pop.size)))
+        self.virtual_node_managers[circuit.population_name] = virtual_cell_manager
         self.global_target.append_nodeset(virtual_cell_manager.local_nodes)
         return virtual_cell_manager
 
     @staticmethod
-    def new_node_manager_bare(circuit: CircuitConfig, target_manager, run_conf, **kwargs):
-        engine = circuit.Engine or METypeEngine
+    def new_node_manager_bare(circuit: NodePopulationConfig, target_manager, run_conf, **kwargs):
+        engine = circuit.engine or METypeEngine
         CellManagerCls = engine.CellManagerCls or CellDistributor
         return CellManagerCls(circuit, target_manager, run_conf, **kwargs)
 
     def new_node_manager(self, circuit, target_manager, run_conf, *, load_balancer=None, **kwargs):
-        if circuit.get("PopulationType") == "virtual":
+        if circuit.population_type == "virtual":
             return self._new_virtual_node_manager(circuit)
         cell_manager = self.new_node_manager_bare(circuit, target_manager, run_conf, **kwargs)
         cell_manager.load_nodes(load_balancer, **kwargs)
@@ -383,7 +382,7 @@ class Node:
         self._dump_cell_state_gids = get_debug_cell_gids(options)
         self._core_replay_file = ""
         self._is_ngv_run = any(
-            c.Engine.__name__ == "NGVEngine" for c in self._sonata_circuits.values() if c.Engine
+            c.engine.__name__ == "NGVEngine" for c in self._sonata_circuits.values() if c.engine
         )
         self._initial_rss = 0
         self._cycle_i = 0
@@ -475,7 +474,7 @@ class Node:
         log_stage("Computing Load Balance")
         circuit = None
         for name, circuit in self._sonata_circuits.items():
-            if circuit.get("PopulationType") != "virtual":
+            if circuit.population_type != "virtual":
                 logging.info("Activating experimental LB for Sonata circuit '%s'", name)
                 break
         if circuit is None:
@@ -484,14 +483,14 @@ class Node:
             )
             return None
 
-        if not circuit.CellLibraryFile:
+        if not circuit.nodes_file:
             logging.info(" => No circuit for Load Balancing. Skipping... ")
             return None
 
         _ = PopulationNodes.offset_freezer()  # Dont offset while in loadbal
 
         # Info about the cells to be distributed
-        target_spec = TargetSpec(circuit.NodesetName, circuit.PopulationName)
+        target_spec = TargetSpec(circuit.nodeset_name, circuit.population_name)
         target = self.target_manager.get_target(target_spec)
 
         # Check / set load balance mode
@@ -503,7 +502,7 @@ class Node:
             return self._memory_mode_load_balancing()
 
         # Build load balancer as per requested options
-        node_path = circuit.CellLibraryFile
+        node_path = circuit.nodes_file
         pop = target_spec.population
         load_balancer = LoadBalance(lb_mode, node_path, pop, self._target_manager)
 
@@ -543,7 +542,7 @@ class Node:
             if not self._dry_run_stats.cell_memory_usage.preloaded:
                 logging.warning("Cell memory usage file not found. Computing on-the-fly.")
                 for circuit in self._sonata_circuits.values():
-                    if circuit.get("PopulationType") == "biophysical":
+                    if circuit.population_type == "biophysical":
                         cell_distributor = self._circuits.new_node_manager(
                             circuit,
                             self._target_manager,
@@ -654,7 +653,7 @@ class Node:
         }
 
         for circuit in self._sonata_circuits.values():
-            Engine = circuit.Engine or METypeEngine
+            Engine = circuit.engine or METypeEngine
             SynManagerCls = Engine.InnerConnectivityCls
             self._create_synapse_manager(SynManagerCls, circuit, target_manager, **manager_kwa)
 
@@ -676,19 +675,19 @@ class Node:
     def _create_synapse_manager(self, ctype, conf, *args, **kwargs):
         """Create a synapse manager for intra-circuit connectivity"""
         log_stage("Circuit %s", conf.name or "(default)")
-        if not conf.get("nrnPath"):
+        if conf.inner_edge is None:
             logging.info(" => No connectivity set as internal. See projections")
             return
 
         if SimConfig.cli_options.restrict_connectivity >= 2:
             logging.warning("Skipped connectivity (restrict_connectivity)")
             return
-        c_target = TargetSpec(conf.get("NodesetName"), conf.get("PopulationName"))
+        c_target = TargetSpec(conf.nodeset_name, conf.population_name)
         if c_target.population is None:
             c_target.population = self._circuits.alias.get(conf.name)
 
-        edge_file, *pop = conf.get("nrnPath").split(":")
-        edge_pop = pop[0] if pop else None
+        edge_file = conf.inner_edge.file
+        edge_pop = conf.inner_edge.population
         src, dst = edge_node_pop_names(edge_file, edge_pop)
 
         logging.info("Processing edge file %s, pop: %s", edge_file, edge_pop)
@@ -730,10 +729,10 @@ class Node:
         """Check for Projection blocks"""
         target_manager = self._target_manager
         # None, GapJunctions, NeuroGlial, NeuroModulation...
-        ptype = projection.get("Type")
+        ptype = projection.connection_type
         ptype_cls = EngineBase.connection_types.get(ptype)
-        source_t = TargetSpec(None, projection.get("Source"))
-        dest_t = TargetSpec(None, projection.get("Destination"))
+        source_t = TargetSpec(None, projection.source)
+        dest_t = TargetSpec(None, projection.destination)
 
         if SimConfig.cli_options.restrict_connectivity >= 1:
             logging.warning("Skipped projections %s->%s (restrict_connectivity)", source_t, dest_t)
@@ -742,8 +741,8 @@ class Node:
         if not ptype_cls:
             raise RuntimeError(f"No Engine to handle connectivity of type '{ptype}'")
 
-        ppath, *pop_name = projection["Path"].split(":")
-        edge_pop_name = pop_name[0] if pop_name else None
+        ppath = projection.location.file
+        edge_pop_name = projection.location.population
 
         logging.info("Processing Edge file: %s", ppath)
 
@@ -770,7 +769,7 @@ class Node:
                     **kw,  # args to ptype_cls if creating
                 )
                 logging.debug("Using connection manager: %s", conn_manager)
-                proj_source = ":".join([ppath, *pop_name])
+                proj_source = str(projection.location)
                 conn_manager.open_edge_location(proj_source, projection, src_name=src_pop)
                 conn_manager.create_connections(
                     source_t.name,
@@ -1230,7 +1229,7 @@ class Node:
         fake_gid = pop_group.offset + 1 + MPI.rank
         # Add the fake cell to a dummy manager
         dummy_cell_manager = CellDistributor(
-            circuit_conf=make_circuit_config({"CellLibraryFile": "<NONE>"}),
+            circuit_conf=NodePopulationConfig.empty(),
             target_manager=self._target_manager,
         )
         dummy_cell_manager.load_artificial_cell(fake_gid, CoreConfig.artificial_cell_object)
@@ -1915,11 +1914,11 @@ class Neurodamus(Node):
                     self._target_manager.register_target(cur_target)
                     pop = next(iter(cur_target.population_names))
                     for circuit in self._sonata_circuits.values():
-                        tmp_target_spec = TargetSpec(circuit.NodesetName, circuit.PopulationName)
+                        tmp_target_spec = TargetSpec(circuit.nodeset_name, circuit.population_name)
                         if tmp_target_spec.population == pop:
                             tmp_target_spec.name = cur_target.name
-                            circuit.NodesetName = tmp_target_spec.name
-                            circuit.PopulationName = tmp_target_spec.population
+                            circuit.nodeset_name = tmp_target_spec.name
+                            circuit.population_name = tmp_target_spec.population
 
             self._cycle_i = cycle_i
             self._build_single_model()

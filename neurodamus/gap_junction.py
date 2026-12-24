@@ -75,8 +75,8 @@ class GapJunctionManager(ConnectionManagerBase):
             raise ConfigurationError(
                 "No circuit target. Required when initializing GapJunctionManager"
             )
-        if "Path" not in gj_conf:
-            raise ConfigurationError("Missing GapJunction 'Path' configuration")
+        if not gj_conf.location.file:
+            raise ConfigurationError("Missing GapJunction edge file")
 
         super().__init__(gj_conf, target_manager, cell_manager, src_cell_manager, **kw)
         self._src_target_filter = target_manager.get_target(

@@ -114,7 +114,7 @@ class CellManagerBase(_CellManager):
         """
         self._circuit_conf = circuit_conf
         self._target_manager = target_manager
-        self._target_spec = TargetSpec(circuit_conf.NodesetName, circuit_conf.PopulationName)
+        self._target_spec = TargetSpec(circuit_conf.nodeset_name, circuit_conf.population_name)
         self._population_name = None
         self._local_nodes = None
         self._total_cells = 0  # total cells in target, being simulated
@@ -125,7 +125,7 @@ class CellManagerBase(_CellManager):
         self._pc = Nd.pc
         self._conn_managers_per_src_pop = weakref.WeakValueDictionary()
 
-        if isinstance(circuit_conf.CellLibraryFile, str):
+        if isinstance(circuit_conf.nodes_file, str):
             self._init_config(circuit_conf, self._target_spec.population)
         else:
             logging.info(" => %s Circuit has been disabled", self.circuit_name or "(default)")
@@ -161,7 +161,7 @@ class CellManagerBase(_CellManager):
 
     def _init_config(self, circuit_conf, pop):
         if not pop:  # Last attempt to get pop name
-            pop = self._get_sonata_population_name(circuit_conf.CellLibraryFile)
+            pop = self._get_sonata_population_name(circuit_conf.nodes_file)
             logging.info(" -> Discovered node population name: %s", pop)
         self._population_name = pop
         self._local_nodes = SelectionNodeSet().register_global(pop)
@@ -186,7 +186,7 @@ class CellManagerBase(_CellManager):
         cycle = loader_opts.pop("cycle_i", None)
         loader_f = (lambda *args: _loader(*args, **loader_opts)) if loader_opts else _loader
 
-        logging.info("Reading Nodes (METype) info from '%s'", conf.CellLibraryFile)
+        logging.info("Reading Nodes (METype) info from '%s'", conf.nodes_file)
         if (
             load_balancer
             and hasattr(load_balancer, "population")
@@ -431,7 +431,7 @@ class CellManagerBase(_CellManager):
 
     def pre_stdinit(self):
         """Post stdinit actions"""
-        if self._circuit_conf.DetailedAxon:
+        if self._circuit_conf.detailed_axon:
             log_verbose("Now deleting the axon! 🤩")
             for c in self.cells:
                 c.delete_axon()
@@ -520,8 +520,8 @@ class CellDistributor(CellManagerBase):
     _sonata_with_extra_attrs = True  # Enable search extra node attributes
 
     def _init_config(self, circuit_conf, _pop):
-        if not circuit_conf.CellLibraryFile:
-            raise ConfigurationError("CellLibraryFile not set")
+        if not circuit_conf.nodes_file:
+            raise ConfigurationError("nodes_file not set")
 
         super()._init_config(circuit_conf, _pop)
 
@@ -549,12 +549,12 @@ class CellDistributor(CellManagerBase):
 
         conf = self._circuit_conf
         cell_type = Cell_V6
-        if conf.MorphologyType:
-            cell_type.morpho_extension = conf.MorphologyType
+        if conf.morphology_format:
+            cell_type.morpho_extension = conf.morphology_format
 
-        log_verbose("Loading metypes from: %s", conf.METypePath)
+        log_verbose("Loading metypes from: %s", conf.models_dir)
         log_verbose(
-            "Loading '%s' morphologies from: %s", cell_type.morpho_extension, conf.MorphologyPath
+            "Loading '%s' morphologies from: %s", cell_type.morpho_extension, conf.morphologies_dir
         )
         if dry_run_stats_obj is None:
             super()._instantiate_cells(cell_type, **opts)

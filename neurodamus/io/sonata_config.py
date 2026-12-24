@@ -8,6 +8,8 @@ from enum import StrEnum
 
 import libsonata
 
+from .population_config import EdgePopulationConfig, NodePopulationConfig, PopulationLocation
+
 
 class ConnectionTypes(StrEnum):
     Synaptic = "Synaptic"
@@ -106,15 +108,15 @@ class EField:
 class LoadedSimulationConfig:
     """Normalized configuration data, before CLI overrides or runtime setup.
 
-    Keep the existing dictionary shapes until population/edge consumers migrate
-    to typed models. Loading this data does not initialize NEURON.
+    Population settings are typed; stimuli retain their existing runtime shape.
+    Loading this data does not initialize NEURON.
     """
 
     base_path: str
     run: RunConfig
     conditions: libsonata.SimulationConfig.Conditions
-    circuits: dict
-    projections: dict
+    circuits: dict[str, NodePopulationConfig]
+    projections: dict[str, EdgePopulationConfig]
     connections: list[ConnectionOverride]
     stimuli: list
     reports: dict
@@ -193,23 +195,8 @@ class SonataConfig:
     def parsedConditions(self):
         return self._sim_conf.conditions
 
-    def _extract_circuits_info(self) -> dict:  # ruff: ignore[complex-structure]
-        """Extract the circuits information from confile file with libsonata.CircuitConfig parser,
-        return a dictionary of circuit info as:
-        {
-            pop_name: { "CellLibraryFile": ...,
-                        "CircuitTarget": ...,
-                        "MorphologyPath": ...,
-                        "MorphologyType": ...,
-                        "METypePath": ...,
-                        "nrnPath": ...,
-                        "PopulationType": ...
-                }
-        }
-        It will be used to build the internal circuit structure CircuitConfig in configuration.py
-        """
-        node_info_to_circuit = {"nodes_file": "CellLibraryFile", "type": "PopulationType"}
-
+    def _extract_circuits_info(self) -> dict[str, NodePopulationConfig]:  # ruff: ignore[complex-structure]
+        """Normalize node populations, preserving the current inner-edge selection."""
         simulation_nodeset_name = self._sim_conf.node_set or ""
         if not simulation_nodeset_name:
             logging.warning("Simulating all populations from all node files...")
@@ -219,31 +206,26 @@ class SonataConfig:
         def make_circuit(nodes_file, node_pop_name, population_info):
             if not os.path.isabs(nodes_file):
                 nodes_file = os.path.join(os.path.dirname(self._sim_conf.network), nodes_file)
-            circuit_config = dict(
-                CellLibraryFile=nodes_file,
-                # Use the extended ":" syntax to filter the nodeset by the related population
-                PopulationName=node_pop_name,
-                NodesetName=simulation_nodeset_name,
-                **{
-                    node_info_to_circuit.get(key, key): value
-                    for key, value in population_info.items()
-                },
+            circuit_config = NodePopulationConfig(
+                name=node_pop_name,
+                location=PopulationLocation(nodes_file, node_pop_name),
+                population_name=node_pop_name,
+                nodeset_name=simulation_nodeset_name,
+                population_type=population_info.get("type"),
             )
             node_prop = self._circuit_conf.node_population_properties(node_pop_name)
-            circuit_config["MorphologyPath"] = node_prop.morphologies_dir
-            circuit_config["MorphologyType"] = "h5" if node_prop.type == "astrocyte" else "swc"
-            circuit_config["METypePath"] = node_prop.biophysical_neuron_models_dir
+            circuit_config.morphologies_dir = node_prop.morphologies_dir
+            circuit_config.morphology_format = "h5" if node_prop.type == "astrocyte" else "swc"
+            circuit_config.models_dir = node_prop.biophysical_neuron_models_dir
             if node_prop.alternate_morphology_formats:
                 if "neurolucida-asc" in node_prop.alternate_morphology_formats:
-                    circuit_config["MorphologyPath"] = node_prop.alternate_morphology_formats[
+                    circuit_config.morphologies_dir = node_prop.alternate_morphology_formats[
                         "neurolucida-asc"
                     ]
-                    circuit_config["MorphologyType"] = "asc"
+                    circuit_config.morphology_format = "asc"
                 elif "h5v1" in node_prop.alternate_morphology_formats:
-                    circuit_config["MorphologyPath"] = node_prop.alternate_morphology_formats[
-                        "h5v1"
-                    ]
-                    circuit_config["MorphologyType"] = "h5"
+                    circuit_config.morphologies_dir = node_prop.alternate_morphology_formats["h5v1"]
+                    circuit_config.morphology_format = "h5"
             # Find inner connectivity
             # NOTE: Inner connectivity is a special kind of projection, and represents the circuit
             # default set of connections. Even though nowadays we can potentially consider
@@ -251,7 +233,7 @@ class SonataConfig:
             # therefore we keep inner connectivity to ensure they are created in the same order,
             # respecting engine precedence
             for edge_config in network.get("edges") or []:
-                if "nrnPath" in circuit_config:
+                if circuit_config.inner_edge is not None:
                     break  # Already found
 
                 for edge_pop_name in edge_config["populations"]:
@@ -267,11 +249,9 @@ class SonataConfig:
                             edges_file = os.path.join(
                                 os.path.dirname(self._sim_conf.network), edges_file
                             )
-                        edge_pop_path = edges_file + ":" + edge_pop_name
-                        circuit_config["nrnPath"] = edge_pop_path
+                        circuit_config.inner_edge = PopulationLocation(edges_file, edge_pop_name)
                         break
 
-            circuit_config.setdefault("nrnPath", False)
             logging.debug("Circuit config for node pop '%s': %s", node_pop_name, circuit_config)
             return circuit_config
 
@@ -297,7 +277,7 @@ class SonataConfig:
             "point_process": ConnectionTypes.PointProcess,
             "Exp2Syn_synapse": ConnectionTypes.Exp2Syn,
         }
-        internal_edge_pops = {c_conf["nrnPath"] for c_conf in self._circuits.values()}
+        internal_edge_pops = {c_conf.inner_edge for c_conf in self._circuits.values()}
         projections = {}
 
         networks = self._networks
@@ -315,23 +295,25 @@ class SonataConfig:
                     edges_file = os.path.join(os.path.dirname(self._sim_conf.network), edges_file)
 
                 # skip inner connectivity populations
-                edge_pop_path = edges_file + ":" + edge_pop_name
+                edge_pop_path = PopulationLocation(edges_file, edge_pop_name)
                 if edge_pop_path in internal_edge_pops:
                     continue
 
-                projection = {
-                    "Path": edge_pop_path,
-                    "Source": edge_pop.source,
-                    "Destination": edge_pop.target,
-                    "Type": projection_type_convert.get(pop_type),
-                }
+                projection = EdgePopulationConfig(
+                    location=edge_pop_path,
+                    source=edge_pop.source,
+                    destination=edge_pop.target,
+                    connection_type=projection_type_convert[pop_type],
+                    file_source=edge_pop.source,
+                    file_target=edge_pop.target,
+                )
                 # Reverse projection direction for Astrocyte projection: from neurons to astrocytes
-                if projection["Type"] == ConnectionTypes.NeuroGlial:
-                    projection["Source"], projection["Destination"] = (
-                        projection["Destination"],
-                        projection["Source"],
+                if projection.connection_type == ConnectionTypes.NeuroGlial:
+                    projection.source, projection.destination = (
+                        projection.destination,
+                        projection.source,
                     )
-                elif projection["Type"] == ConnectionTypes.GlioVascular:
+                elif projection.connection_type == ConnectionTypes.GlioVascular:
                     vasculature_popnames = [
                         name
                         for node_info in networks["nodes"]
@@ -340,11 +322,9 @@ class SonataConfig:
                     ]
                     if vasculature_popnames:
                         assert len(vasculature_popnames) == 1
-                        projection["VasculaturePath"] = (
-                            self._circuit_conf.node_population_properties(
-                                vasculature_popnames[0]
-                            ).elements_path
-                        )
+                        projection.vasculature_path = self._circuit_conf.node_population_properties(
+                            vasculature_popnames[0]
+                        ).elements_path
 
                 proj_name = f"{edge_pop_name}__{edge_pop.source}-{edge_pop.target}"
                 projections[proj_name] = projection

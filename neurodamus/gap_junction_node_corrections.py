@@ -30,7 +30,7 @@ def apply_node_corrections(cell_manager, *, skip_g_pas=False, skip_holding=False
         A dict {gid: IClamp} of the holding currents created; it must be kept alive.
     """
     pop_name = cell_manager.population_name
-    nodes_file = cell_manager._circuit_conf.CellLibraryFile
+    nodes_file = cell_manager._circuit_conf.nodes_file
     population = libsonata.NodeStorage(nodes_file).open_population(pop_name)
     if not {G_PAS_ATTR, HOLDING_ATTR} & set(population.dynamics_attribute_names):
         return {}
