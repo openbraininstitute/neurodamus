@@ -144,144 +144,6 @@ _BASE_EXTRA_CONFIG = {
             },
             },
         }
-@pytest.mark.parametrize(
-    "create_tmp_simulation_config_file, reference",
-    [pytest.param({"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
-        "target_simulator": "CORENEURON", "run": {"tstop": 2},
-        "inputs": {"pulse": {
-            "module": "pulse", "input_type": "current_clamp", "node_set": "RingA",
-            "delay": 1, "duration": 50, "represents_physical_electrode": True,
-            "amp_start": 10, "width": 1, "frequency": 50,
-        }},
-        "reports": {
-            **({"a_disabled": {
-                "type": "lfp", "cells": "RingA", "enabled": False,
-                "electrodes_file": str(RINGTEST_DIR / "lfp_3elec_ringA.h5"),
-                "dt": 0.1, "start_time": 0, "end_time": 2,
-            }} if disabled else {}),
-            **{name: {
-                "type": "lfp", "cells": cells, "method": method,
-                "electrodes_file": str(RINGTEST_DIR / electrodes),
-                "dt": 0.1, "start_time": 0, "end_time": 2,
-            } for name, method in [("lfp", "by_cell"), ("lfp_sum", "sum")]},
-        },
-    }}, reference, id=f"{reference}-{'after-disabled' if disabled else 'single'}")
-     for cells, electrodes, reference in [
-         ("RingA", "lfp_3elec_ringA.h5", "lfp_single_A.h5"),
-         ("RingA_Cell0", "lfp_2elec_ringA_cell0.h5", "lfp_single_B.h5"),
-     ] for disabled in [False, True]],
-    indirect=["create_tmp_simulation_config_file"],
-)
-def test_lfp_configured_electrodes(create_tmp_simulation_config_file, reference, tmp_path):
-    Neurodamus(create_tmp_simulation_config_file).run()
-    actual = ReportReader(tmp_path / "output/lfp.h5")
-    expected = ReportReader(RINGTEST_DIR / "reference/lfp_reports" / reference)
-    assert actual.allclose(expected, rtol=1e-5, atol=1e-8)
-    assert not (tmp_path / "output/a_disabled.h5").exists()
-    summed = ReportReader(tmp_path / "output/lfp_sum.h5")
-    assert set(summed.populations) == set(actual.populations)
-    for population, (_, per_cell) in actual.populations.items():
-        node_ids, total = summed.populations[population]
-        assert node_ids == [0]
-        expected_sum = per_cell.T.groupby(level=1).sum().T
-        np.testing.assert_array_equal(total.index, per_cell.index)
-        np.testing.assert_allclose(total.to_numpy(), expected_sum.to_numpy(), rtol=1e-5,
-                                   atol=1e-6 * np.abs(per_cell.to_numpy()).max())
-
-
-@pytest.mark.parametrize(
-    "create_tmp_simulation_config_file, start, end",
-    [pytest.param({"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
-        "target_simulator": simulator, "run": {"tstop": 5},
-        "reports": {"window": {
-            "type": "compartment", "cells": "RingA", "sections": sections,
-            "compartments": "all", "variable_name": "v", "dt": 0.1,
-            "start_time": start, "end_time": end, "file_name": "chosen.h5",
-        }},
-    }}, start, min(end, 5), id=f"{simulator}-{sections}-{start}-{end}")
-     for simulator in ["NEURON", "CORENEURON"]
-     for sections, start, end in [("soma", 2, 4), ("soma", 0, 10), ("dend", 1, 3)]],
-    indirect=["create_tmp_simulation_config_file"],
-)
-def test_report_window(create_tmp_simulation_config_file, start, end, tmp_path):
-    Neurodamus(create_tmp_simulation_config_file).run()
-    report = ReportReader(tmp_path / "output/chosen.h5")
-    node_ids, data = report.populations["RingA"]
-    assert node_ids == [0, 1, 2] and data.size
-    assert np.isfinite(data.to_numpy()).all()
-    np.testing.assert_allclose(data.index, np.arange(start, end, 0.1), atol=1e-6)
-    assert not (tmp_path / "output/window.h5").exists()
-
-
-@pytest.mark.parametrize(
-    "create_tmp_simulation_config_file, message",
-    [pytest.param({"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
-        "run": {"tstop": 5}, "reports": {"invalid": {
-            "type": "compartment", "cells": "RingA", "dt": 0.1,
-            "start_time": 0, "end_time": 5,
-            **({} if report.get("type") == "lfp" else {"sections": "soma", "variable_name": "v"}),
-            **report,
-        }},
-    }}, message, id=name) for name, report, message in [
-        ("lfp-wrong-backend", {"type": "lfp", "electrodes_file": str(RINGTEST_DIR / "lfp_file.h5")},
-         "simulator is not set to CoreNEURON"),
-        ("sampling-too-fast", {"dt": 0.05}, "smaller than simulation dt"),
-        ("end-before-start", {"start_time": 4, "end_time": 2}, "before start time"),
-        ("start-after-simulation", {"start_time": 6, "end_time": 8}, "before start time"),
-    ]], indirect=["create_tmp_simulation_config_file"],
-)
-def test_invalid_report_config(create_tmp_simulation_config_file, message):
-    with pytest.raises(CumulativeError, match=message):
-        Neurodamus(create_tmp_simulation_config_file)
-
-
-@pytest.mark.parametrize(
-    "create_tmp_simulation_config_file",
-    [pytest.param({"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
-        "target_simulator": simulator, "run": {"tstop": 5},
-        "compartment_sets_file": str(RINGTEST_DIR / "compartment_sets.json"),
-        "reports": {
-            "empty": {"type": "compartment_set", "compartment_set": "csA", "cells": "RingB",
-                      "variable_name": "v", "dt": 0.1, "start_time": 0, "end_time": 5},
-            "disabled": {"type": "compartment", "cells": "RingA", "sections": "soma",
-                         "variable_name": "nonexistent", "dt": 0.01, "enabled": False,
-                         "start_time": 6, "end_time": 8},
-        },
-    }}, id=simulator) for simulator in ["NEURON", "CORENEURON"]], indirect=True,
-)
-def test_empty_and_disabled_reports(create_tmp_simulation_config_file, tmp_path, capsys):
-    Neurodamus(create_tmp_simulation_config_file).run()
-    assert "matches none of the report's cells" in capsys.readouterr().out
-    assert not (tmp_path / "output/disabled.h5").exists()
-    empty = tmp_path / "output/empty.h5"
-    if empty.exists():
-        assert not ReportReader(empty).populations
-
-
-@pytest.mark.parametrize(
-    "create_tmp_simulation_config_file, simulator, enabled",
-    [pytest.param({"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
-        "target_simulator": simulator, "run": {"tstop": 5},
-        "reports": {name: {"type": "compartment", "cells": "RingA", "sections": "soma",
-            "variable_name": "v", "dt": 0.1, "start_time": 0, "end_time": 5,
-            "enabled": active} for name, active in [("with space", True), ("with_space", enabled)]},
-    }}, simulator, enabled, id=f"{simulator}-{'collision' if enabled else 'disabled'}")
-     for simulator, enabled in [("NEURON", True), ("CORENEURON", True), ("CORENEURON", False)]],
-    indirect=["create_tmp_simulation_config_file"],
-)
-def test_report_filename_collision(create_tmp_simulation_config_file, simulator, enabled, tmp_path):
-    if simulator == "CORENEURON" and enabled:
-        with pytest.raises(ConfigurationError, match="would both be written"):
-            Neurodamus(create_tmp_simulation_config_file)
-        return
-    Neurodamus(create_tmp_simulation_config_file).run()
-    filename = "with space.h5"  # CoreNEURON's normalized name is restored after the run.
-    actual = ReportReader(tmp_path / "output" / filename)
-    assert actual.populations
-    if simulator == "NEURON":
-        assert actual == ReportReader(tmp_path / "output/with_space.h5")
-    else:
-        assert not (tmp_path / "output/with_space.h5").exists()
 
 
 def make_extra_config(base, simulator):
@@ -604,3 +466,141 @@ def test_reports_cell_permute(create_tmp_simulation_config_file):
 
         assert r.allclose(r_reference, **(loose_tols if ref_file.name in loose_tol_files else {})), f"The reports differ:\n{file}\n{ref_file}"
 
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file, reference",
+    [pytest.param({"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
+        "target_simulator": "CORENEURON", "run": {"tstop": 2},
+        "inputs": {"pulse": {
+            "module": "pulse", "input_type": "current_clamp", "node_set": "RingA",
+            "delay": 1, "duration": 50, "represents_physical_electrode": True,
+            "amp_start": 10, "width": 1, "frequency": 50,
+        }},
+        "reports": {
+            **({"a_disabled": {
+                "type": "lfp", "cells": "RingA", "enabled": False,
+                "electrodes_file": str(RINGTEST_DIR / "lfp_3elec_ringA.h5"),
+                "dt": 0.1, "start_time": 0, "end_time": 2,
+            }} if disabled else {}),
+            **{name: {
+                "type": "lfp", "cells": cells, "method": method,
+                "electrodes_file": str(RINGTEST_DIR / electrodes),
+                "dt": 0.1, "start_time": 0, "end_time": 2,
+            } for name, method in [("lfp", "by_cell"), ("lfp_sum", "sum")]},
+        },
+    }}, reference, id=f"{reference}-{'after-disabled' if disabled else 'single'}")
+     for cells, electrodes, reference in [
+         ("RingA", "lfp_3elec_ringA.h5", "lfp_single_A.h5"),
+         ("RingA_Cell0", "lfp_2elec_ringA_cell0.h5", "lfp_single_B.h5"),
+     ] for disabled in [False, True]],
+    indirect=["create_tmp_simulation_config_file"],
+)
+def test_lfp_configured_electrodes(create_tmp_simulation_config_file, reference, tmp_path):
+    Neurodamus(create_tmp_simulation_config_file).run()
+    actual = ReportReader(tmp_path / "output/lfp.h5")
+    expected = ReportReader(RINGTEST_DIR / "reference/lfp_reports" / reference)
+    assert actual.allclose(expected, rtol=1e-5, atol=1e-8)
+    assert not (tmp_path / "output/a_disabled.h5").exists()
+    summed = ReportReader(tmp_path / "output/lfp_sum.h5")
+    assert set(summed.populations) == set(actual.populations)
+    for population, (_, per_cell) in actual.populations.items():
+        node_ids, total = summed.populations[population]
+        assert node_ids == [0]
+        expected_sum = per_cell.T.groupby(level=1).sum().T
+        np.testing.assert_array_equal(total.index, per_cell.index)
+        np.testing.assert_allclose(total.to_numpy(), expected_sum.to_numpy(), rtol=1e-5,
+                                   atol=1e-6 * np.abs(per_cell.to_numpy()).max())
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file, start, end",
+    [pytest.param({"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
+        "target_simulator": simulator, "run": {"tstop": 5},
+        "reports": {"window": {
+            "type": "compartment", "cells": "RingA", "sections": sections,
+            "compartments": "all", "variable_name": "v", "dt": 0.1,
+            "start_time": start, "end_time": end, "file_name": "chosen.h5",
+        }},
+    }}, start, min(end, 5), id=f"{simulator}-{sections}-{start}-{end}")
+     for simulator in ["NEURON", "CORENEURON"]
+     for sections, start, end in [("soma", 2, 4), ("soma", 0, 10), ("dend", 1, 3)]],
+    indirect=["create_tmp_simulation_config_file"],
+)
+def test_report_window(create_tmp_simulation_config_file, start, end, tmp_path):
+    Neurodamus(create_tmp_simulation_config_file).run()
+    report = ReportReader(tmp_path / "output/chosen.h5")
+    node_ids, data = report.populations["RingA"]
+    assert node_ids == [0, 1, 2] and data.size
+    assert np.isfinite(data.to_numpy()).all()
+    np.testing.assert_allclose(data.index, np.arange(start, end, 0.1), atol=1e-6)
+    assert not (tmp_path / "output/window.h5").exists()
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file, message",
+    [pytest.param({"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
+        "run": {"tstop": 5}, "reports": {"invalid": {
+            "type": "compartment", "cells": "RingA", "dt": 0.1,
+            "start_time": 0, "end_time": 5,
+            **({} if report.get("type") == "lfp" else {"sections": "soma", "variable_name": "v"}),
+            **report,
+        }},
+    }}, message, id=name) for name, report, message in [
+        ("lfp-wrong-backend", {"type": "lfp", "electrodes_file": str(RINGTEST_DIR / "lfp_file.h5")},
+         "simulator is not set to CoreNEURON"),
+        ("sampling-too-fast", {"dt": 0.05}, "smaller than simulation dt"),
+        ("end-before-start", {"start_time": 4, "end_time": 2}, "before start time"),
+        ("start-after-simulation", {"start_time": 6, "end_time": 8}, "before start time"),
+    ]], indirect=["create_tmp_simulation_config_file"],
+)
+def test_invalid_report_config(create_tmp_simulation_config_file, message):
+    with pytest.raises(CumulativeError, match=message):
+        Neurodamus(create_tmp_simulation_config_file)
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file",
+    [pytest.param({"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
+        "target_simulator": simulator, "run": {"tstop": 5},
+        "compartment_sets_file": str(RINGTEST_DIR / "compartment_sets.json"),
+        "reports": {
+            "empty": {"type": "compartment_set", "compartment_set": "csA", "cells": "RingB",
+                      "variable_name": "v", "dt": 0.1, "start_time": 0, "end_time": 5},
+            "disabled": {"type": "compartment", "cells": "RingA", "sections": "soma",
+                         "variable_name": "nonexistent", "dt": 0.01, "enabled": False,
+                         "start_time": 6, "end_time": 8},
+        },
+    }}, id=simulator) for simulator in ["NEURON", "CORENEURON"]], indirect=True,
+)
+def test_empty_and_disabled_reports(create_tmp_simulation_config_file, tmp_path, capsys):
+    Neurodamus(create_tmp_simulation_config_file).run()
+    assert "matches none of the report's cells" in capsys.readouterr().out
+    assert not (tmp_path / "output/disabled.h5").exists()
+    # Neither simulator writes a file for a report with no points.
+    assert not (tmp_path / "output/empty.h5").exists()
+
+
+@pytest.mark.parametrize(
+    "create_tmp_simulation_config_file, simulator, enabled",
+    [pytest.param({"simconfig_fixture": "ringtest_baseconfig", "extra_config": {
+        "target_simulator": simulator, "run": {"tstop": 5},
+        "reports": {name: {"type": "compartment", "cells": "RingA", "sections": "soma",
+            "variable_name": "v", "dt": 0.1, "start_time": 0, "end_time": 5,
+            "enabled": active} for name, active in [("with space", True), ("with_space", enabled)]},
+    }}, simulator, enabled, id=f"{simulator}-{'collision' if enabled else 'disabled'}")
+     for simulator, enabled in [("NEURON", True), ("CORENEURON", True), ("CORENEURON", False)]],
+    indirect=["create_tmp_simulation_config_file"],
+)
+def test_report_filename_collision(create_tmp_simulation_config_file, simulator, enabled, tmp_path):
+    if simulator == "CORENEURON" and enabled:
+        with pytest.raises(ConfigurationError, match="would both be written"):
+            Neurodamus(create_tmp_simulation_config_file)
+        return
+    Neurodamus(create_tmp_simulation_config_file).run()
+    filename = "with space.h5"  # CoreNEURON's normalized name is restored after the run.
+    actual = ReportReader(tmp_path / "output" / filename)
+    assert actual.populations
+    if simulator == "NEURON":
+        assert actual == ReportReader(tmp_path / "output/with_space.h5")
+    else:
+        assert not (tmp_path / "output/with_space.h5").exists()
