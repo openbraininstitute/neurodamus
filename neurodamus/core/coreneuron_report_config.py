@@ -20,7 +20,7 @@ def coreneuron_report_name(name: str) -> str:
     CoreNEURON reads report.conf split on whitespace, so a name holding any, such as a SONATA
     report or node set named "Recording 0", would shift every field after it. CoreNEURON also
     names each report's output file after the report name, so the file is renamed back once
-    CoreNEURON has run (see Node._rename_coreneuron_report_files).
+    CoreNEURON has run (see ReportCoordinator.rename_coreneuron_files).
     """
     return re.sub(r"\s", "_", name)
 

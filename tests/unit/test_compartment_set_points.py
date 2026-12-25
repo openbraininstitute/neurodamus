@@ -11,7 +11,7 @@ from neurodamus import target_manager
 from neurodamus.core import MPI
 from neurodamus.core.coreneuron_report_config import CoreReportConfig, CoreReportConfigEntry
 from neurodamus.core.nodeset import PopulationNodes, SelectionNodeSet
-from neurodamus.node import Node
+from neurodamus.report_coordinator import ReportCoordinator
 from neurodamus.target_manager import NodesetTarget, TargetPointList
 
 ReportType = libsonata.SimulationConfig.Report.Type
@@ -308,7 +308,7 @@ def test_update_file_skips_only_missing_reports_allowed_to_be(tmp_path):
 def test_warning_for_compartment_set_reports_with_no_points(monkeypatch):
     warned = []
     monkeypatch.setattr(
-        "neurodamus.node.logging.warning",
+        "neurodamus.report_coordinator.logging.warning",
         lambda msg, *args: "compartment set" in msg and warned.append(args),
     )
     reports_conf = {
@@ -320,6 +320,6 @@ def test_warning_for_compartment_set_reports_with_no_points(monkeypatch):
     # a report this rank skipped (no cells) is absent: enable_reports passes a defaultdict
     local_points = defaultdict(int, {"with_points": 2, "no_points": 0})
 
-    Node._warn_empty_compartment_set_reports(reports_conf, local_points)
+    ReportCoordinator._warn_empty_compartment_set_reports(reports_conf, local_points)
 
     assert warned == [("no_points", "b"), ("skipped", "c")]

@@ -8,7 +8,7 @@ import pytest
 
 from neurodamus.core import MPI
 from neurodamus.core.coreneuron_report_config import CoreReportConfig, CoreReportConfigEntry
-from neurodamus.node import Node
+from neurodamus.report_coordinator import ReportCoordinator
 
 CS = libsonata.SimulationConfig.Report.Type.compartment_set
 
@@ -43,7 +43,7 @@ def test_compartment_set_collectives(mpi_ranks, monkeypatch):
     assert MPI.size == mpi_ranks == 2
     warned = []
     monkeypatch.setattr(
-        "neurodamus.node.logging.warning",
+        "neurodamus.report_coordinator.logging.warning",
         lambda msg, *args: "compartment set" in msg and warned.append(args[0]),
     )
     reports_conf = {
@@ -58,7 +58,7 @@ def test_compartment_set_collectives(mpi_ranks, monkeypatch):
         ][MPI.rank],
     )
 
-    Node._warn_empty_compartment_set_reports(reports_conf, local_points)
+    ReportCoordinator._warn_empty_compartment_set_reports(reports_conf, local_points)
 
     assert warned == ["empty"]
 
