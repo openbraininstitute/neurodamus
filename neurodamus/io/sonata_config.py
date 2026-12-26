@@ -74,13 +74,7 @@ class RunConfig:
     simulator: libsonata.SimulationConfig.SimulatorType
     population_name: str | None
     nodeset_name: str
-    celsius: float
-    v_init: float
-    extracellular_calcium: float
-    spike_location: libsonata.SimulationConfig.Conditions.SpikeLocation
     compartment_sets_file: str
-    enable_reports: bool | None = None  # set in node.py
-    restore: str | None = None  # set in configuration.py
 
 
 @dataclass
@@ -180,10 +174,6 @@ class SonataConfig:
             simulator=self._sim_conf.target_simulator,
             population_name=None,
             nodeset_name=self._sim_conf.node_set,
-            celsius=self._sim_conf.conditions.celsius,
-            v_init=self._sim_conf.conditions.v_init,
-            extracellular_calcium=self._sim_conf.conditions.extracellular_calcium,
-            spike_location=self._sim_conf.conditions.spike_location,
             compartment_sets_file=self._sim_conf.compartment_sets_file,
         )
 

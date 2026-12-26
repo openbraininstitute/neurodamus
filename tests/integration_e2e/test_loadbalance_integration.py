@@ -5,7 +5,7 @@ import numpy.testing as npt
 import pytest
 
 from neurodamus import Neurodamus
-from neurodamus.core.configuration import GlobalConfig
+from neurodamus.core.configuration import GlobalConfig, SimConfig
 from neurodamus.replay import SpikeManager
 
 SIM_DIR = Path(__file__).parent.parent.absolute() / "simulations"
@@ -73,7 +73,7 @@ def test_loadbal_integration(create_tmp_simulation_config_file):
     # Gid should be without offset (1 instead of 1001)
     assert int(lines[3].split()[0]) == 1, "gid 1 not found."
 
-    spike_dat = Path(nd._run_conf.output_root) / nd._run_conf.spikes_file
+    spike_dat = Path(SimConfig.settings.run.output_root) / SimConfig.settings.run.spikes_file
 
     timestamps_A, gids_A = SpikeManager._read_spikes_sonata(spike_dat, "NodeA")
     assert len(timestamps_A) == 21

@@ -8,7 +8,7 @@ import pytest
 from tests.conftest import RINGTEST_DIR
 
 from neurodamus.core import NeuronWrapper as Nd
-from neurodamus.core.configuration import ConfigurationError, SimConfig
+from neurodamus.core.configuration import CliOptions, ConfigurationError, SimConfig
 from neurodamus.io.sonata_config import load_simulation_config
 
 
@@ -45,8 +45,8 @@ def test_loading_does_not_initialize_neuron():
 def test_init_does_not_initialize_neuron(tmp_path):
     SimConfig.init(simulation(), {"output_path": str(tmp_path)})
     assert SimConfig.use_neuron
-    assert SimConfig.output_root == str(tmp_path)
-    assert SimConfig.rng_info is None
+    assert SimConfig.settings.run.output_root == str(tmp_path)
+    assert SimConfig.runtime.rng_info is None
 
 
 @pytest.mark.usefixtures("forbid_neuron_init")
@@ -56,22 +56,33 @@ def test_invalid_configuration_does_not_initialize_neuron(tmp_path):
         SimConfig.init(simulation(), options)
 
 
+def test_cli_options_ignore_unknown_and_none():
+    options = CliOptions.from_dict({"dry_run": True, "simulate_model": None, "use_color": False})
+    assert options == CliOptions(
+        dry_run=True,
+        restrict_features=options.restrict_features,
+        restrict_node_populations=options.restrict_node_populations,
+    )
+    assert "anything" in options.restrict_features
+    assert CliOptions.from_dict(None).simulate_model
+
+
 def test_initialize_runtime_applies_settings():
     SimConfig.init(simulation(), {})
     SimConfig.initialize_runtime()
     assert Nd.h.dt == pytest.approx(0.1)
     assert Nd.h.tstop == pytest.approx(10)
-    assert "RingA" in SimConfig.sonata_circuits
+    assert "RingA" in SimConfig.settings.circuits
 
 
 def test_successive_initializations_do_not_keep_settings(tmp_path):
     first, second = tmp_path / "first", tmp_path / "second"
     SimConfig.init(simulation(), {"dry_run": True, "output_path": str(first)})
-    SimConfig._cell_requirements["RingA"] = {"property"}
-    assert SimConfig.dry_run
-    assert SimConfig.output_root == str(first)
+    SimConfig.runtime.cell_requirements["RingA"] = {"property"}
+    assert SimConfig.cli_options.dry_run
+    assert SimConfig.settings.run.output_root == str(first)
 
     SimConfig.init(simulation(output={"output_dir": str(second)}), {})
-    assert not SimConfig.dry_run
-    assert SimConfig.output_root == str(second)
-    assert SimConfig._cell_requirements == {}
+    assert not SimConfig.cli_options.dry_run
+    assert SimConfig.settings.run.output_root == str(second)
+    assert SimConfig.runtime.cell_requirements == {}

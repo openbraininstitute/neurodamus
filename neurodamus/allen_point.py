@@ -80,7 +80,7 @@ class PointConnection(Connection):
                 nc = Nd.pc.gid_connect(self.sgid, cell.CellRef.pointcell)
                 nc.delay = self.syndelay_override or syn_params.delay
                 nc.weight[0] = syn_params.weight * self.weight_factor
-                nc.threshold = SimConfig.spike_threshold
+                nc.threshold = SimConfig.settings.run.spike_threshold
                 self._netcons.append(nc)
             if self._replay is not None and self._replay.has_data():
                 vecstim = Nd.VecStim()

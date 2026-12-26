@@ -3,14 +3,16 @@ import re
 import shutil
 from pathlib import Path
 
+import libsonata
 import pytest
 
 from tests.conftest import RINGTEST_DIR
 
 from neurodamus.cell_distributor import CellDistributor, LoadBalance
-from neurodamus.core.configuration import ConfigurationError, LoadBalanceMode
+from neurodamus.core.configuration import ConfigurationError, LoadBalanceMode, SimConfig
 from neurodamus.io.population_config import NodePopulationConfig, PopulationLocation
 from neurodamus.core.nodeset import SelectionNodeSet
+from neurodamus.io.sonata_config import load_simulation_config
 from neurodamus.target_manager import NodesetTarget, TargetSpec
 
 base_dir = Path("sim_conf")
@@ -40,7 +42,11 @@ class MockedTargetManager:
 
 
 @pytest.fixture
-def target_manager():
+def target_manager(monkeypatch):
+    # Finalizing cells reads the spike location and threshold from the configuration
+    config = libsonata.SimulationConfig.from_file(str(RINGTEST_DIR / "simulation_config.json"))
+    monkeypatch.setattr(SimConfig, "settings", load_simulation_config(config))
+
     nodes_t1 = SelectionNodeSet([0, 1, 2]).register_global("RingA")
     nodes_t2 = SelectionNodeSet([0]).register_global("RingA")
     t1 = NodesetTarget("All", [nodes_t1], [nodes_t1])

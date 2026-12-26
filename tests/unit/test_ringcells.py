@@ -192,7 +192,7 @@ def test_enable_soma_stimulation(create_tmp_simulation_config_file):
 def test_condition_extracellular_calcium_applies_uhill_patch(create_tmp_simulation_config_file):
     """Configuring extracellular calcium condition updates `Use` for chemical synapses."""
     n = Neurodamus(create_tmp_simulation_config_file)
-    assert SimConfig.extracellular_calcium == 1.2
+    assert SimConfig.settings.conditions.extracellular_calcium == 1.2
 
     cellref = n.circuits.get_node_manager("RingA").get_cellref(gid=1)
     # 16 is the `Use` for gid 1; since ringtest does not have

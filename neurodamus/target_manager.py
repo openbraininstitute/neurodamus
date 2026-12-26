@@ -139,7 +139,6 @@ class TargetSpec:
 class TargetManager:
     def __init__(self, run_conf):
         """Initializes a new TargetManager"""
-        self._run_conf = run_conf
         self._cell_manager = None
         self._targets = {}
         self._section_access = {}

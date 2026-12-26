@@ -41,21 +41,21 @@ def test_parse_run(create_tmp_simulation_config):
     SimConfig.init(create_tmp_simulation_config, {})
     SimConfig.initialize_runtime()
     # RNGSettings in hoc correctly initialized from Sonata
-    assert SimConfig.rng_info.getGlobalSeed() == 1122
-    assert SimConfig.rng_info.getStimulusSeed() == 42
-    assert SimConfig.rng_info.getIonChannelSeed() == 43
-    assert SimConfig.rng_info.getMinisSeed() == 44
-    assert SimConfig.rng_info.getSynapseSeed() == 45
+    assert SimConfig.runtime.rng_info.getGlobalSeed() == 1122
+    assert SimConfig.runtime.rng_info.getStimulusSeed() == 42
+    assert SimConfig.runtime.rng_info.getIonChannelSeed() == 43
+    assert SimConfig.runtime.rng_info.getMinisSeed() == 44
+    assert SimConfig.runtime.rng_info.getSynapseSeed() == 45
 
-    assert SimConfig.run_conf.population_name is None
-    assert SimConfig.run_conf.nodeset_name == "Mosaic"
-    assert SimConfig.run_conf.simulator == libsonata.SimulationConfig.SimulatorType.NEURON
-    assert SimConfig.run_conf.tstop == 50.0
-    assert SimConfig.run_conf.dt == 0.1
-    assert SimConfig.run_conf.celsius == 35
-    assert SimConfig.run_conf.v_init == -65
-    assert SimConfig.run_conf.spike_location == libsonata.SimulationConfig.Conditions.SpikeLocation.soma
-    assert SimConfig.run_conf.extracellular_calcium == 1.2
+    assert SimConfig.settings.run.population_name is None
+    assert SimConfig.settings.run.nodeset_name == "Mosaic"
+    assert SimConfig.settings.run.simulator == libsonata.SimulationConfig.SimulatorType.NEURON
+    assert SimConfig.settings.run.tstop == 50.0
+    assert SimConfig.settings.run.dt == 0.1
+    assert SimConfig.settings.conditions.celsius == 35
+    assert SimConfig.settings.conditions.v_init == -65
+    assert SimConfig.settings.conditions.spike_location == libsonata.SimulationConfig.Conditions.SpikeLocation.soma
+    assert SimConfig.settings.conditions.extracellular_calcium == 1.2
 
 @pytest.mark.parametrize("create_tmp_simulation_config", [
     {
@@ -100,11 +100,11 @@ def test_extracellular_calcium_warning(create_tmp_simulation_config, caplog):
 def test_parse_conditions(create_tmp_simulation_config):
     SimConfig.init(create_tmp_simulation_config, {})
 
-    cond = SimConfig.conditions
+    cond = SimConfig.settings.conditions
     assert cond.randomize_gaba_rise_time == False
     assert cond.mechanisms["ProbAMPANMDA_EMS"]["init_depleted"] == False
     assert cond.mechanisms["ProbAMPANMDA_EMS"]["minis_single_vesicle"] == True
-    assert SimConfig.run_conf.spike_location == libsonata.SimulationConfig.Conditions.SpikeLocation.AIS
+    assert SimConfig.settings.conditions.spike_location == libsonata.SimulationConfig.Conditions.SpikeLocation.AIS
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config", [
@@ -121,11 +121,11 @@ def test_parse_conditions(create_tmp_simulation_config):
 def test_parse_seeds(create_tmp_simulation_config):
     SimConfig.init(create_tmp_simulation_config, {})
     SimConfig.initialize_runtime()
-    assert SimConfig.rng_info.getGlobalSeed() == 12345
-    assert SimConfig.rng_info.getStimulusSeed() == 1122
-    assert SimConfig.rng_info.getIonChannelSeed() == 0
-    assert SimConfig.rng_info.getMinisSeed() == 0
-    assert SimConfig.rng_info.getSynapseSeed() == 0
+    assert SimConfig.runtime.rng_info.getGlobalSeed() == 12345
+    assert SimConfig.runtime.rng_info.getStimulusSeed() == 1122
+    assert SimConfig.runtime.rng_info.getIonChannelSeed() == 0
+    assert SimConfig.runtime.rng_info.getMinisSeed() == 0
+    assert SimConfig.runtime.rng_info.getSynapseSeed() == 0
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config", [
@@ -152,12 +152,12 @@ def test_parse_seeds(create_tmp_simulation_config):
 ], indirect=True)
 def test_parse_modifications(create_tmp_simulation_config):
     SimConfig.init(create_tmp_simulation_config, {})
-    assert list(mod.name for mod in SimConfig.modifications) == ["no_SK_E2", "applyTTX"]  # order preserved
+    assert list(mod.name for mod in SimConfig.settings.modifications) == ["no_SK_E2", "applyTTX"]  # order preserved
 
-    ttx_mod = SimConfig.modifications[1]
+    ttx_mod = SimConfig.settings.modifications[1]
     assert ttx_mod.type == libsonata.SimulationConfig.ModificationBase.ModificationType.ttx
     assert ttx_mod.node_set == "single"
-    configure_all_sections_mod = SimConfig.modifications[0]
+    configure_all_sections_mod = SimConfig.settings.modifications[0]
     assert configure_all_sections_mod.type == (
         libsonata.SimulationConfig.ModificationBase.ModificationType.configure_all_sections
     )
@@ -186,7 +186,7 @@ def test_parse_modifications(create_tmp_simulation_config):
 ], indirect=True)
 def test_parse_connections(create_tmp_simulation_config):
     SimConfig.init(create_tmp_simulation_config, {})
-    conn = SimConfig.connections[0]
+    conn = SimConfig.settings.connections[0]
 
     assert conn.name == "GABAB_erev"
     assert conn.source == "Inhibitory"
@@ -214,8 +214,8 @@ def test_parse_connections(create_tmp_simulation_config):
 ], indirect=True)
 def test_parse_ouput(create_tmp_simulation_config):
     SimConfig.init(create_tmp_simulation_config, {})
-    assert SimConfig.run_conf.spikes_file == f"{create_tmp_simulation_config.base_path}/spikes.h5"
-    assert SimConfig.run_conf.spikes_sort_order == libsonata.SimulationConfig.Output.SpikesSortOrder.by_time
+    assert SimConfig.settings.run.spikes_file == f"{create_tmp_simulation_config.base_path}/spikes.h5"
+    assert SimConfig.settings.run.spikes_sort_order == libsonata.SimulationConfig.Output.SpikesSortOrder.by_time
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config", [
@@ -264,9 +264,9 @@ def test_parse_inputs(create_tmp_simulation_config):
         "Delay": 0.,
         "Duration": 10000.0
     }
-    assert SimConfig.stimuli[0] == utils.merge_dicts(SimConfig.stimuli[0], expected_input_hp)
+    assert SimConfig.settings.stimuli[0] == utils.merge_dicts(SimConfig.settings.stimuli[0], expected_input_hp)
 
-    input_RSN = SimConfig.stimuli[1]
+    input_RSN = SimConfig.settings.stimuli[1]
     expected_input_RSN = {
         "Pattern": "RelativeShotNoise",
         "Mode": "Current",
@@ -286,7 +286,7 @@ def test_parse_inputs(create_tmp_simulation_config):
         "Pattern": "SubThreshold",
         "PercentLess": 50.0
     }
-    assert SimConfig.stimuli[2] == utils.merge_dicts(SimConfig.stimuli[2], expected_input_subthreshold)
+    assert SimConfig.settings.stimuli[2] == utils.merge_dicts(SimConfig.settings.stimuli[2], expected_input_subthreshold)
 
 
 def test_sonata_config_from_simulation_config_object():

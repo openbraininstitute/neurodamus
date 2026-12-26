@@ -115,10 +115,10 @@ class CompartmentMapping:
 
         # Open LFP electrode readers from reports (validates structure upfront). CoreNEURON numbers
         # the LFP reports in the order report.conf lists them, which holds the enabled reports in
-        # the order of SimConfig.reports, so the readers have to follow the same reports.
+        # the order of SimConfig.settings.reports, so the readers have to follow the same reports.
         readers = [
             LFPFileReader(rep_conf.electrodes_file)
-            for rep_conf in SimConfig.reports.values()
+            for rep_conf in SimConfig.settings.reports.values()
             if rep_conf.type == libsonata.SimulationConfig.Report.Type.lfp and rep_conf.enabled
         ]
 
@@ -152,18 +152,17 @@ class _CoreNEURONConfig:
     Note: this creates the `CoreConfig` singleton
     """
 
-    default_cell_permute = 0
     artificial_cell_object = None
 
     @property
     def sim_config_file(self) -> str:
         """`sim.conf` path to be saved."""
-        return str(Path(self.build_path) / "sim.conf")
+        return str(Path(SimConfig.build_path()) / "sim.conf")
 
     @property
     def report_config_file_save(self) -> str:
         """`report.conf` file path to be saved."""
-        return str(Path(self.build_path) / "report.conf")
+        return str(Path(SimConfig.build_path()) / "report.conf")
 
     @property
     def report_config_file_restore(self) -> str:
@@ -172,27 +171,12 @@ class _CoreNEURONConfig:
         We need this file and path for restoring because we cannot recreate it
         from scratch. Only usable when restore exists and is a dir
         """
-        return str(Path(SimConfig.restore) / "report.conf")
-
-    @property
-    def output_root(self):
-        """Output root from SimConfig."""
-        return SimConfig.output_root
+        return str(Path(SimConfig.runtime.restore) / "report.conf")
 
     @property
     def datadir(self):
         """`datadir` from SimConfig if not set explicitly."""
         return SimConfig.coreneuron_datadir_path()
-
-    @property
-    def build_path(self):
-        """Save root folder"""
-        return SimConfig.build_path()
-
-    @property
-    def restore_path(self):
-        """Restore root folder"""
-        return SimConfig.restore
 
     # Instantiates the artificial cell object for CoreNEURON
     # This needs to happen only when CoreNEURON simulation is enabled
@@ -210,10 +194,10 @@ class _CoreNEURONConfig:
         coreneuron.sim_config = f"{self.sim_config_file}"
         # set build_path only if the user explicitly asked with --save
         # in this way we do not create 1_2.dat and time.dat if not needed
-        if SimConfig.save:
-            coreneuron.save_path = self.build_path
-        if SimConfig.restore:
-            coreneuron.restore_path = self.restore_path
+        if SimConfig.runtime.save:
+            coreneuron.save_path = SimConfig.build_path()
+        if SimConfig.runtime.restore:
+            coreneuron.restore_path = SimConfig.runtime.restore
 
         # Model is already written to disk by calling pc.nrncore_write()
         coreneuron.skip_write_model_to_disk = True
