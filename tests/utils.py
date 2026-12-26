@@ -293,7 +293,7 @@ def record_compartment_reports(target_manager: TargetManager, nd_t=0):  # noqa: 
     """For compartment report, retrieve segments, and record the pointer of reporting variable
     More details in NEURON Vector.record()
 
-    This avoids libsonatareport. Additional tests with libsonatareport in integration-e2e
+    This avoids libsonatareport. Additional tests with libsonatareport in integration_e2e
     """
     ascii_recorders = {}
 
