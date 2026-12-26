@@ -378,7 +378,6 @@ class NeuroGliaConnManager(ConnectionManagerBase):
 
 class GlioVascularManager(ConnectionManagerBase):
     CONNECTIONS_TYPE = ConnectionTypes.GlioVascular
-    InnerConnectivityCls = None  # No synapses
 
     def __init__(self, circuit_conf, target_manager, cell_manager, src_cell_manager=None, **kw):
         if cell_manager.circuit_target is None:
@@ -394,7 +393,7 @@ class GlioVascularManager(ConnectionManagerBase):
         self._astro_ids = self._cell_manager.local_nodes.gids(raw_gids=True)
         self._gid_offset = self._cell_manager.local_nodes.offset
 
-    def open_edge_location(self, location, circuit_conf, **__):
+    def open_edge_location(self, location):
         logging.info("GlioVascular sonata file %s", location.file)
         # sonata files can have multiple populations. In building we only use one
         # per file, hence this two lines below to access the first and only pop in
@@ -403,7 +402,7 @@ class GlioVascularManager(ConnectionManagerBase):
         pop_name = location.population or next(iter(storage.population_names))
         self._gliovascular = storage.open_population(pop_name)
 
-        storage = libsonata.NodeStorage(circuit_conf.vasculature_path)
+        storage = libsonata.NodeStorage(self.circuit_conf.vasculature_path)
         pop_name = next(iter(storage.population_names))
         self._vasculature = storage.open_population(pop_name)
 

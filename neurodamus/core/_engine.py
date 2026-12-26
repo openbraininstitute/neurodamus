@@ -60,18 +60,16 @@ class EngineBase(metaclass=_EngineMeta):
     Without any customization an engine will default to use:
 
       CellManagerCls = None   # Use existing instance of CellDistributor
-      InnerConnectivityCls = None  # Use existing instance of SynapseRuleManager
 
     Such setup is equivalent to not specifying the Engine for a given circuit,
     effectively handling additional circuits by the built-in Engine.
-    Specifying CellManagerCls will instantiate cells with the new Engine. If a
-    InnerConnectivityCls is not provided then only cell creation happens.
-    Specifying InnerConnectivityCls alone is not supported.
+    Specifying CellManagerCls will instantiate cells with the new Engine.
+    The manager of the connections depends only on the type of the edges: specify
+    ConnectionTypes to handle new types.
 
     """
 
     CellManagerCls = None
-    InnerConnectivityCls = None
     ConnectionTypes = {}
     """A dict of the new connection types and associated Manager class"""
     CircuitPrecedence = 1

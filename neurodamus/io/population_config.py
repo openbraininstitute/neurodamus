@@ -42,6 +42,14 @@ class EdgePopulationConfig:
     file_target: str
     vasculature_path: str | None = None
 
+    @property
+    def is_recurrent_synaptic(self):
+        """Whether these are the synapses between the cells of a single population"""
+        return self.source == self.destination and self.connection_type in {
+            ConnectionTypes.Synaptic,
+            ConnectionTypes.PointProcess,
+        }
+
 
 @dataclass
 class NodePopulationConfig:
@@ -53,7 +61,6 @@ class NodePopulationConfig:
     morphologies_dir: str | None = None
     morphology_format: str | None = None
     models_dir: str | None = None
-    inner_edge: EdgePopulationConfig | None = None
     detailed_axon: bool = False
     engine: type | None = None
 

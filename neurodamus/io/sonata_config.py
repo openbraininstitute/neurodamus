@@ -110,7 +110,7 @@ class LoadedSimulationConfig:
     run: RunConfig
     conditions: libsonata.SimulationConfig.Conditions
     circuits: dict[str, NodePopulationConfig]
-    projections: dict[str, EdgePopulationConfig]
+    edges: list[EdgePopulationConfig]
     connections: list[ConnectionOverride]
     stimuli: list
     reports: dict
@@ -126,7 +126,7 @@ def load_simulation_config(sim_config: libsonata.SimulationConfig) -> LoadedSimu
         run=parser.parsedRun,
         conditions=parser.parsedConditions,
         circuits=parser.Circuit,
-        projections=parser.parsedProjections,
+        edges=parser.parsedEdges,
         connections=parser.parsedConnects,
         stimuli=parser.parsedStimuli,
         reports=parser.parsedReports,
@@ -139,8 +139,8 @@ class SonataConfig:
     __slots__ = (
         "_circuit_conf",  # libsonata.CircuitConfig
         "_circuits",
+        "_edges",
         "_networks",  # expanded SONATA network, only used to order the populations
-        "_projections",
         "_sim_conf",  # libsonata.SimulationConfig
     )
 
@@ -154,7 +154,7 @@ class SonataConfig:
         self._circuit_conf = libsonata.CircuitConfig.from_file(self._sim_conf.network)
         self._networks = json.loads(self._circuit_conf.expanded_json)["networks"]
         self._circuits = self._load_node_populations()
-        self._projections = self._assign_inner_edges()
+        self._edges = list(self._load_edge_populations())
 
     @property
     def beta_features(self):
@@ -279,42 +279,13 @@ class SonataConfig:
         assert len(paths) <= 1
         return paths[0] if paths else None
 
-    def _assign_inner_edges(self) -> dict[str, EdgePopulationConfig]:
-        """Set the inner connectivity of the node populations, and return the other edges.
-
-        Inner connectivity is a special kind of projection, and represents the circuit default set
-        of connections. Even though nowadays we can potentially consider all connectivity as
-        projections, under certain circuitry, like NGV, order matters and therefore we keep inner
-        connectivity to ensure they are created in the same order, respecting engine precedence.
-
-        Each node population gets the first edge population that qualifies.
-        """
-        named_inner = {f"{name}__{name}__chemical": name for name in self._circuits}
-        projections = {}
-        for edge in self._load_edge_populations():
-            name = named_inner.get(edge.location.population)
-            if (
-                name is None
-                and edge.file_source == edge.file_target
-                and edge.connection_type in {ConnectionTypes.Synaptic, ConnectionTypes.PointProcess}
-            ):
-                name = edge.file_source
-
-            circuit = self._circuits.get(name)
-            if circuit is not None and circuit.inner_edge is None:
-                circuit.inner_edge = edge
-            else:
-                key = f"{edge.location.population}__{edge.file_source}-{edge.file_target}"
-                projections[key] = edge
-        return projections
-
     @property
     def Circuit(self):
         return self._circuits
 
     @property
-    def parsedProjections(self):
-        return self._projections
+    def parsedEdges(self) -> list[EdgePopulationConfig]:
+        return self._edges
 
     @property
     def parsedConnects(self):

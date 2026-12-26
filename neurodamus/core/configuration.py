@@ -126,7 +126,7 @@ class CliOptions(ConfigT):
 
     restrict_features = NoRestriction  # can also be a list
     restrict_node_populations = NoRestriction
-    restrict_connectivity = 0  # no restriction, 1 to disable projections, 2 to disable all
+    restrict_connectivity = 0  # 0: all edges, 1: only recurrent synapses, 2: none
 
 
 class LoadBalanceMode(Enum):
@@ -201,7 +201,7 @@ class _SimConfig:
     run_conf = None
     output_root = None
     sonata_circuits = None
-    projections = None
+    edges = None
     connections = None
     stimuli = None
     reports = None
@@ -286,7 +286,7 @@ class _SimConfig:
         cls.run_conf = loaded.run
         cls.conditions = loaded.conditions
         cls._circuit_info = loaded.circuits
-        cls.projections = loaded.projections
+        cls.edges = loaded.edges
         cls.connections = loaded.connections
         cls.stimuli = loaded.stimuli
         cls.reports = loaded.reports

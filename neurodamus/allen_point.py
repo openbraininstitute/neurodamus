@@ -104,7 +104,6 @@ class AllenPointConnectionManager(SynapseRuleManager):
 
 class AllenPointEngine(EngineBase):
     CellManagerCls = AllenPointNeuronManager
-    InnerConnectivityCls = AllenPointConnectionManager
     ConnectionTypes = {
         ConnectionTypes.PointProcess: AllenPointConnectionManager,
     }
