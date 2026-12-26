@@ -16,7 +16,7 @@ from .core import (
     mpi_no_errors,
 )
 from .core.configuration import ConfigurationError, GlobalConfig, LogLevel
-from .io.sonata_config import ConnectionTypes
+from .io.population_config import ConnectionTypes
 from .io.synapse_reader import SonataReader, SynapseParameters
 from .metype import BaseCell
 from .morphio_wrapper import MorphIOWrapper
@@ -41,8 +41,8 @@ class Astrocyte(BaseCell):
         self._cellref = Nd.Cell(gid)  # cell instantiated with Cell.hoc
         # load and apply morphology
         morph = MorphIOWrapper(
-            Path(circuit_conf.MorphologyPath)
-            / f"{meinfos.morph_name}.{circuit_conf.MorphologyType}"
+            Path(circuit_conf.morphologies_dir)
+            / f"{meinfos.morph_name}.{circuit_conf.morphology_format}"
         )
         self._cellref.AddHocMorph(morph.morph_as_hoc())
         # Recalculate number of segments and sections
@@ -383,9 +383,9 @@ class GlioVascularManager(ConnectionManagerBase):
     def __init__(self, circuit_conf, target_manager, cell_manager, src_cell_manager=None, **kw):
         if cell_manager.circuit_target is None:
             raise ConfigurationError("Circuit target is required for GlioVascular projections")
-        if "Path" not in circuit_conf:
-            raise ConfigurationError("Missing GlioVascular Sonata file via 'Path' configuration")
-        if "VasculaturePath" not in circuit_conf:
+        if not circuit_conf.location.file:
+            raise ConfigurationError("Missing GlioVascular SONATA edge file")
+        if circuit_conf.vasculature_path is None:
             raise ConfigurationError(
                 "Missing Vasculature Sonata file via 'VasculaturePath' configuration"
             )
@@ -394,17 +394,16 @@ class GlioVascularManager(ConnectionManagerBase):
         self._astro_ids = self._cell_manager.local_nodes.gids(raw_gids=True)
         self._gid_offset = self._cell_manager.local_nodes.offset
 
-    def open_edge_location(self, sonata_source, circuit_conf, **__):
-        logging.info("GlioVascular sonata file %s", sonata_source)
+    def open_edge_location(self, location, circuit_conf, **__):
+        logging.info("GlioVascular sonata file %s", location.file)
         # sonata files can have multiple populations. In building we only use one
         # per file, hence this two lines below to access the first and only pop in
         # the file
-        edge_file, *pop = sonata_source.split(":")
-        storage = libsonata.EdgeStorage(edge_file)
-        pop_name = pop[0] if pop else next(iter(storage.population_names))
+        storage = libsonata.EdgeStorage(location.file)
+        pop_name = location.population or next(iter(storage.population_names))
         self._gliovascular = storage.open_population(pop_name)
 
-        storage = libsonata.NodeStorage(circuit_conf["VasculaturePath"])
+        storage = libsonata.NodeStorage(circuit_conf.vasculature_path)
         pop_name = next(iter(storage.population_names))
         self._vasculature = storage.open_population(pop_name)
 

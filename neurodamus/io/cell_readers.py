@@ -83,7 +83,7 @@ def load_sonata(  # ruff: ignore[complex-structure, too-many-statements]
     """A reader supporting additional dynamic properties from Sonata files."""
     import libsonata
 
-    node_file = circuit_conf.CellLibraryFile
+    node_file = circuit_conf.nodes_file
     node_store = libsonata.NodeStorage(node_file)
     node_pop = node_store.open_population(node_population)
     attr_names = node_pop.attribute_names
@@ -169,7 +169,7 @@ def load_sonata(  # ruff: ignore[complex-structure, too-many-statements]
         add_params_list = (
             None
             if not has_extra_data
-            else _getNeededAttributes(node_pop, circuit_conf.METypePath, emodel_templates, gidvec)
+            else _getNeededAttributes(node_pop, circuit_conf.models_dir, emodel_templates, gidvec)
         )
 
         meinfos.load_infoNP(

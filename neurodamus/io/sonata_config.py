@@ -2,21 +2,17 @@
 
 import json
 import logging
-import os.path
 from dataclasses import dataclass
-from enum import StrEnum
 
 import libsonata
 
-
-class ConnectionTypes(StrEnum):
-    Synaptic = "Synaptic"
-    GapJunction = "GapJunction"
-    NeuroModulation = "NeuroModulation"
-    NeuroGlial = "NeuroGlial"
-    GlioVascular = "GlioVascular"
-    PointProcess = "PointProcess"
-    Exp2Syn = "Exp2Syn"
+from .population_config import (
+    ConnectionTypes,
+    EdgePopulationConfig,
+    NodePopulationConfig,
+    PopulationLocation,
+    PopulationTarget,
+)
 
 
 @dataclass
@@ -102,10 +98,49 @@ class EField:
     ramp_down_time: float  # duration during which amplitude ramps down linearly to 0, in ms
 
 
+@dataclass
+class LoadedSimulationConfig:
+    """Normalized configuration data, before CLI overrides or runtime setup.
+
+    Population settings are typed; stimuli retain their existing runtime shape.
+    Loading this data does not initialize NEURON.
+    """
+
+    base_path: str
+    run: RunConfig
+    conditions: libsonata.SimulationConfig.Conditions
+    circuits: dict[str, NodePopulationConfig]
+    projections: dict[str, EdgePopulationConfig]
+    connections: list[ConnectionOverride]
+    stimuli: list
+    reports: dict
+    modifications: list
+    beta_features: dict
+
+
+def load_simulation_config(sim_config: libsonata.SimulationConfig) -> LoadedSimulationConfig:
+    """Load the circuit and normalize both SONATA configurations exactly once."""
+    parser = SonataConfig(sim_config)
+    return LoadedSimulationConfig(
+        base_path=sim_config.base_path,
+        run=parser.parsedRun,
+        conditions=parser.parsedConditions,
+        circuits=parser.Circuit,
+        projections=parser.parsedProjections,
+        connections=parser.parsedConnects,
+        stimuli=parser.parsedStimuli,
+        reports=parser.parsedReports,
+        modifications=parser.parsedModifications,
+        beta_features=parser.beta_features,
+    )
+
+
 class SonataConfig:
     __slots__ = (
         "_circuit_conf",  # libsonata.CircuitConfig
         "_circuits",
+        "_networks",  # expanded SONATA network, only used to order the populations
+        "_projections",
         "_sim_conf",  # libsonata.SimulationConfig
     )
 
@@ -117,7 +152,9 @@ class SonataConfig:
         """
         self._sim_conf = sim_config
         self._circuit_conf = libsonata.CircuitConfig.from_file(self._sim_conf.network)
-        self._circuits = self._extract_circuits_info()
+        self._networks = json.loads(self._circuit_conf.expanded_json)["networks"]
+        self._circuits = self._load_node_populations()
+        self._projections = self._assign_inner_edges()
 
     @property
     def beta_features(self):
@@ -154,102 +191,50 @@ class SonataConfig:
     def parsedConditions(self):
         return self._sim_conf.conditions
 
-    def _extract_circuits_info(self) -> dict:  # ruff: ignore[complex-structure]
-        """Extract the circuits information from confile file with libsonata.CircuitConfig parser,
-        return a dictionary of circuit info as:
-        {
-            pop_name: { "CellLibraryFile": ...,
-                        "CircuitTarget": ...,
-                        "MorphologyPath": ...,
-                        "MorphologyType": ...,
-                        "METypePath": ...,
-                        "nrnPath": ...,
-                        "PopulationType": ...
-                }
-        }
-        It will be used to build the internal circuit structure CircuitConfig in configuration.py
-        """
-        node_info_to_circuit = {"nodes_file": "CellLibraryFile", "type": "PopulationType"}
-
-        simulation_nodeset_name = self._sim_conf.node_set or ""
-        if not simulation_nodeset_name:
+    def _load_node_populations(self) -> dict[str, NodePopulationConfig]:
+        """Normalize every node population, except the vasculature."""
+        nodeset_name = self._sim_conf.node_set or ""
+        if not nodeset_name:
             logging.warning("Simulating all populations from all node files...")
 
-        network = json.loads(self._circuit_conf.expanded_json)["networks"]
+        circuits = {}
+        for name in self._population_names("nodes"):
+            properties = self._circuit_conf.node_population_properties(name)
+            if properties.type == "vasculature":
+                continue
 
-        def make_circuit(nodes_file, node_pop_name, population_info):
-            if not os.path.isabs(nodes_file):
-                nodes_file = os.path.join(os.path.dirname(self._sim_conf.network), nodes_file)
-            circuit_config = dict(
-                CellLibraryFile=nodes_file,
-                # Use the extended ":" syntax to filter the nodeset by the related population
-                PopulationName=node_pop_name,
-                NodesetName=simulation_nodeset_name,
-                **{
-                    node_info_to_circuit.get(key, key): value
-                    for key, value in population_info.items()
-                },
+            morphologies_dir = properties.morphologies_dir
+            morphology_format = "h5" if properties.type == "astrocyte" else "swc"
+            alternate_formats = properties.alternate_morphology_formats or {}
+            if "neurolucida-asc" in alternate_formats:
+                morphologies_dir = alternate_formats["neurolucida-asc"]
+                morphology_format = "asc"
+            elif "h5v1" in alternate_formats:
+                morphologies_dir = alternate_formats["h5v1"]
+                morphology_format = "h5"
+
+            circuits[name] = NodePopulationConfig(
+                location=PopulationLocation(properties.elements_path, name),
+                target=PopulationTarget(nodeset_name, name),
+                population_type=properties.type,
+                morphologies_dir=morphologies_dir or None,
+                morphology_format=morphology_format,
+                models_dir=properties.biophysical_neuron_models_dir or None,
             )
-            node_prop = self._circuit_conf.node_population_properties(node_pop_name)
-            circuit_config["MorphologyPath"] = node_prop.morphologies_dir
-            circuit_config["MorphologyType"] = "h5" if node_prop.type == "astrocyte" else "swc"
-            circuit_config["METypePath"] = node_prop.biophysical_neuron_models_dir
-            if node_prop.alternate_morphology_formats:
-                if "neurolucida-asc" in node_prop.alternate_morphology_formats:
-                    circuit_config["MorphologyPath"] = node_prop.alternate_morphology_formats[
-                        "neurolucida-asc"
-                    ]
-                    circuit_config["MorphologyType"] = "asc"
-                elif "h5v1" in node_prop.alternate_morphology_formats:
-                    circuit_config["MorphologyPath"] = node_prop.alternate_morphology_formats[
-                        "h5v1"
-                    ]
-                    circuit_config["MorphologyType"] = "h5"
-            # Find inner connectivity
-            # NOTE: Inner connectivity is a special kind of projection, and represents the circuit
-            # default set of connections. Even though nowadays we can potentially consider
-            # all connectivity as projections, under certain circuitry, like NGV, order matters and
-            # therefore we keep inner connectivity to ensure they are created in the same order,
-            # respecting engine precedence
-            for edge_config in network.get("edges") or []:
-                if "nrnPath" in circuit_config:
-                    break  # Already found
+            logging.debug("Circuit config for node pop '%s': %s", name, circuits[name])
+        return circuits
 
-                for edge_pop_name in edge_config["populations"]:
-                    edge_storage = self._circuit_conf.edge_population(edge_pop_name)
-                    edge_type = self._circuit_conf.edge_population_properties(edge_pop_name).type
-                    inner_pop_name = f"{node_pop_name}__{node_pop_name}__chemical"
-                    if edge_pop_name == inner_pop_name or (
-                        edge_storage.source == edge_storage.target == node_pop_name
-                        and edge_type in {"chemical", "point_process"}
-                    ):
-                        edges_file = edge_config["edges_file"]
-                        if not os.path.isabs(edges_file):
-                            edges_file = os.path.join(
-                                os.path.dirname(self._sim_conf.network), edges_file
-                            )
-                        edge_pop_path = edges_file + ":" + edge_pop_name
-                        circuit_config["nrnPath"] = edge_pop_path
-                        break
+    def _population_names(self, kind):
+        """The names of the "nodes" or "edges" populations, in the same order on every rank.
 
-            circuit_config.setdefault("nrnPath", False)
-            logging.debug("Circuit config for node pop '%s': %s", node_pop_name, circuit_config)
-            return circuit_config
+        libsonata returns them as sets, which each process iterates in its own order.
+        """
+        for file_config in self._networks.get(kind) or []:
+            yield from file_config["populations"]
 
-        return {
-            pop_name: make_circuit(node_file_info["nodes_file"], pop_name, pop_info)
-            for node_file_info in network["nodes"]
-            for pop_name, pop_info in node_file_info["populations"].items()
-            if pop_info.get("type") != "vasculature"
-        }
-
-    @property
-    def Circuit(self):
-        return self._circuits
-
-    @property
-    def parsedProjections(self):
-        projection_type_convert = {
+    def _load_edge_populations(self):
+        """Normalize every edge population of a supported type."""
+        connection_types = {
             "chemical": ConnectionTypes.Synaptic,
             "electrical": ConnectionTypes.GapJunction,
             "synapse_astrocyte": ConnectionTypes.NeuroGlial,
@@ -258,59 +243,78 @@ class SonataConfig:
             "point_process": ConnectionTypes.PointProcess,
             "Exp2Syn_synapse": ConnectionTypes.Exp2Syn,
         }
-        internal_edge_pops = {c_conf["nrnPath"] for c_conf in self._circuits.values()}
+        for name in self._population_names("edges"):
+            properties = self._circuit_conf.edge_population_properties(name)
+            connection_type = connection_types.get(properties.type)
+            if connection_type is None:
+                logging.warning("Unhandled synapse type: %s", properties.type)
+                continue
+
+            population = self._circuit_conf.edge_population(name)
+            source, destination = population.source, population.target
+            vasculature_path = None
+            if connection_type == ConnectionTypes.NeuroGlial:
+                # Stored as astrocytes -> neurons, but the connections go to the astrocytes
+                source, destination = destination, source
+            elif connection_type == ConnectionTypes.GlioVascular:
+                vasculature_path = self._vasculature_path()
+
+            yield EdgePopulationConfig(
+                location=PopulationLocation(properties.elements_path, name),
+                source=source,
+                destination=destination,
+                connection_type=connection_type,
+                file_source=population.source,
+                file_target=population.target,
+                vasculature_path=vasculature_path,
+            )
+
+    def _vasculature_path(self):
+        paths = [
+            properties.elements_path
+            for name in self._population_names("nodes")
+            if (properties := self._circuit_conf.node_population_properties(name)).type
+            == "vasculature"
+        ]
+        assert len(paths) <= 1
+        return paths[0] if paths else None
+
+    def _assign_inner_edges(self) -> dict[str, EdgePopulationConfig]:
+        """Set the inner connectivity of the node populations, and return the other edges.
+
+        Inner connectivity is a special kind of projection, and represents the circuit default set
+        of connections. Even though nowadays we can potentially consider all connectivity as
+        projections, under certain circuitry, like NGV, order matters and therefore we keep inner
+        connectivity to ensure they are created in the same order, respecting engine precedence.
+
+        Each node population gets the first edge population that qualifies.
+        """
+        named_inner = {f"{name}__{name}__chemical": name for name in self._circuits}
         projections = {}
+        for edge in self._load_edge_populations():
+            name = named_inner.get(edge.location.population)
+            if (
+                name is None
+                and edge.file_source == edge.file_target
+                and edge.connection_type in {ConnectionTypes.Synaptic, ConnectionTypes.PointProcess}
+            ):
+                name = edge.file_source
 
-        networks = json.loads(self._circuit_conf.expanded_json)["networks"]
-        for edge_config in networks.get("edges") or []:
-            for edge_pop_name, edge_pop_config in edge_config["populations"].items():
-                edge_pop = self._circuit_conf.edge_population(edge_pop_name)
-                pop_type = edge_pop_config.get("type", "chemical")
-
-                if pop_type not in projection_type_convert:
-                    logging.warning("Unhandled synapse type: %s", pop_type)
-                    continue
-
-                edges_file = edge_config["edges_file"]
-                if not os.path.isabs(edges_file):
-                    edges_file = os.path.join(os.path.dirname(self._sim_conf.network), edges_file)
-
-                # skip inner connectivity populations
-                edge_pop_path = edges_file + ":" + edge_pop_name
-                if edge_pop_path in internal_edge_pops:
-                    continue
-
-                projection = {
-                    "Path": edge_pop_path,
-                    "Source": edge_pop.source,
-                    "Destination": edge_pop.target,
-                    "Type": projection_type_convert.get(pop_type),
-                }
-                # Reverse projection direction for Astrocyte projection: from neurons to astrocytes
-                if projection["Type"] == ConnectionTypes.NeuroGlial:
-                    projection["Source"], projection["Destination"] = (
-                        projection["Destination"],
-                        projection["Source"],
-                    )
-                elif projection["Type"] == ConnectionTypes.GlioVascular:
-                    vasculature_popnames = [
-                        name
-                        for node_info in networks["nodes"]
-                        for name, pop_info in node_info["populations"].items()
-                        if pop_info.get("type") == "vasculature"
-                    ]
-                    if vasculature_popnames:
-                        assert len(vasculature_popnames) == 1
-                        projection["VasculaturePath"] = (
-                            self._circuit_conf.node_population_properties(
-                                vasculature_popnames[0]
-                            ).elements_path
-                        )
-
-                proj_name = f"{edge_pop_name}__{edge_pop.source}-{edge_pop.target}"
-                projections[proj_name] = projection
-
+            circuit = self._circuits.get(name)
+            if circuit is not None and circuit.inner_edge is None:
+                circuit.inner_edge = edge
+            else:
+                key = f"{edge.location.population}__{edge.file_source}-{edge.file_target}"
+                projections[key] = edge
         return projections
+
+    @property
+    def Circuit(self):
+        return self._circuits
+
+    @property
+    def parsedProjections(self):
+        return self._projections
 
     @property
     def parsedConnects(self):

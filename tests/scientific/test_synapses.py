@@ -86,7 +86,8 @@ def test_synapses_params():
         "gmax_NMDA",
     ]
 
-    edges_file, edge_pop = n._sonata_circuits[pop1].nrnPath.split(":")
+    location = n._sonata_circuits[pop1].inner_edge.location
+    edges_file, edge_pop = location.file, location.population
     storage = libsonata.EdgeStorage(edges_file)
     edge_pop = storage.open_population(edge_pop)
     sel1 = edge_pop.connecting_edges(pre_L5_BC, post_L5_PC)

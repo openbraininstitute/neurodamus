@@ -173,13 +173,8 @@ class TargetManager:
         Note that these will be moved into a TargetManager after the cells have been distributed,
         instantiated, and potentially split.
         """
-
-        def _is_sonata_file(file_name):
-            return file_name.endswith(".h5")
-
-        nodes_file = circuit.get("CellLibraryFile")
-        if nodes_file and _is_sonata_file(nodes_file) and self._nodeset_reader:
-            self._nodeset_reader.register_node_file(nodes_file)
+        if circuit.nodes_file and self._nodeset_reader:
+            self._nodeset_reader.register_node_file(circuit.nodes_file)
 
     @classmethod
     def create_global_target(cls):
