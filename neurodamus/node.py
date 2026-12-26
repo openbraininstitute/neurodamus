@@ -344,15 +344,12 @@ class Node:
         options = options or {}
 
         sim_config_obj, config_file = self._get_simulation_config(config_path_or_obj)
-        Nd.init(
-            log_filename=sim_config_obj.output.log_file,
-            log_use_color=options.pop("use_color", True),
-        )
+        Nd.init_logging(sim_config_obj.output.log_file, use_color=options.pop("use_color", True))
 
         # This is global initialization, happening once, regardless of number of
         # cycles
         log_stage("Setting up Neurodamus configuration")
-        SimConfig.init(sim_config_obj, options)
+        SimConfig.init(sim_config_obj, options)  # fails before loading mechanisms, if invalid
         SimConfig.initialize_runtime()
 
         self._config_file = config_file
@@ -475,8 +472,6 @@ class Node:
         if not circuit.nodes_file:
             logging.info(" => No circuit for Load Balancing. Skipping... ")
             return None
-
-        _ = PopulationNodes.offset_freezer()  # Dont offset while in loadbal
 
         # Info about the cells to be distributed
         target_spec = TargetSpec(circuit.target.nodeset_name, circuit.target.population_name)
@@ -717,8 +712,8 @@ class Node:
     def enable_stimulus(self):
         """Iterate over any stimulus defined in the config file given to the simulation
         and instantiate them.
-        This passes the raw text in field/value pairs to a StimulusManager object to interpret the
-        text and instantiate an actual stimulus object.
+        This passes each libsonata input to a StimulusManager object, which instantiates an actual
+        stimulus object.
         """
         if Feature.Stimulus not in SimConfig.cli_options.restrict_features:
             logging.warning("Skipped Stimulus (restrict_features)")
@@ -730,18 +725,11 @@ class Node:
         # instantiate
         self._stim_manager = StimulusManager(self._target_manager)
 
-        for stim in SimConfig.settings.stimuli:
-            target_spec = TargetSpec(stim.get("Target"), None)
-
-            stim_pattern = stim["Pattern"]
-            if stim_pattern == "SynapseReplay":
+        for name, stim in SimConfig.settings.stimuli.items():
+            if isinstance(stim, libsonata.SimulationConfig.SynapseReplay):
                 continue  # Handled by enable_replay
-            logging.info(
-                " * [STIM] %s (%s): -> %s",
-                stim["Name"],
-                stim_pattern,
-                target_spec,
-            )
+            target_spec = TargetSpec(stim.node_set, None)
+            logging.info(" * [STIM] %s (%s): -> %s", name, stim.module.name, target_spec)
             self._stim_manager.interpret(target_spec, stim)
 
         if SimConfig.runtime.has_extracellular_stimulus:
@@ -762,30 +750,19 @@ class Node:
             logging.info(" -> [REPLAY] Reusing stim file from previous cycle")
             return
 
-        for stim in SimConfig.settings.stimuli:
-            if stim.get("Pattern") != "SynapseReplay":
+        for name, stim in SimConfig.settings.stimuli.items():
+            if not isinstance(stim, libsonata.SimulationConfig.SynapseReplay):
                 continue
-            target = stim["Target"]
-            source = stim.get("Source")
-            stim_name = stim["Name"]
-
             #  - delay: Spike replays are suppressed until a certain time
-            delay = stim.get("Delay", 0.0)
-            logging.info(
-                " * [SYN REPLAY] %s -> %s (delay: %d)",
-                stim_name,
-                target,
-                delay,
-            )
-            self._enable_replay(source, target, stim, delay=delay)
+            logging.info(" * [SYN REPLAY] %s -> %s (delay: %d)", name, stim.node_set, stim.delay)
+            self._enable_replay(stim)
 
     # -
-    def _enable_replay(
-        self, source, target, stim_conf, tshift=0.0, delay=0.0, connectivity_type=None
-    ):
-        ptype_cls = EngineBase.connection_types.get(connectivity_type)
+    def _enable_replay(self, stim: libsonata.SimulationConfig.SynapseReplay):
+        ptype_cls = EngineBase.connection_types.get(None)
+        source = None  # any population, SONATA has no source for a replay
         src_target = self.target_manager.get_target(source)
-        dst_target = self.target_manager.get_target(target)
+        dst_target = self.target_manager.get_target(stim.node_set)
 
         if SimConfig.restore_coreneuron:
             pop_offsets, alias_pop, _virtual_pop_offsets = CircuitManager.read_population_offsets()
@@ -793,7 +770,7 @@ class Node:
         for src_pop in src_target.population_names:
             try:
                 log_verbose("Loading replay spikes for population '%s'", src_pop)
-                spike_manager = SpikeManager(stim_conf["SpikeFile"], tshift, src_pop)  # Disposable
+                spike_manager = SpikeManager(stim.spike_file, 0.0, src_pop)  # Disposable
             except MissingSpikesPopulationError:
                 logging.info("  > No replay for src population: '%s'", src_pop)
                 continue
@@ -820,7 +797,7 @@ class Node:
                     dst_pop_str,
                     src_pop_offset,
                 )
-                conn_manager.replay(spike_manager, source, target, delay)
+                conn_manager.replay(spike_manager, source, stim.node_set, stim.delay)
 
     # -
     @mpi_no_errors
@@ -1894,14 +1871,11 @@ class Neurodamus(Node):
 
     # -
     @timeit(name="finished Run")
-    def run(self, cleanup=True):
+    def run(self):
         """Prepares and launches the simulation according to the loaded config.
         If '--only-build-model' option is set, simulation is skipped.
 
-        Args:
-            cleanup (bool): Free up the model and intermediate files [default: true]
-                Rationale is: the high-level run() method it's typically for a
-                one shot simulation so we should cleanup. If not it can be set to False
+        Afterwards it frees the model, and removes the CoreNEURON input data unless it is kept.
         """
         if SimConfig.cli_options.dry_run:
             log_stage("============= DRY RUN (SKIP SIMULATION) =============")
@@ -1952,8 +1926,7 @@ class Neurodamus(Node):
 
         self.move_dumpcellstates_to_output_root()
 
-        if cleanup:
-            self.cleanup()
+        self.cleanup()
 
     @staticmethod
     @run_only_rank0

@@ -96,7 +96,6 @@ class EField:
 class LoadedSimulationConfig:
     """Normalized configuration data, before CLI overrides or runtime setup.
 
-    Population settings are typed; stimuli retain their existing runtime shape.
     Loading this data does not initialize NEURON.
     """
 
@@ -106,7 +105,7 @@ class LoadedSimulationConfig:
     circuits: dict[str, NodePopulationConfig]
     edges: list[EdgePopulationConfig]
     connections: list[ConnectionOverride]
-    stimuli: list
+    stimuli: dict[str, libsonata.SimulationConfig.InputBase]
     reports: dict
     modifications: list
     beta_features: dict
@@ -285,59 +284,9 @@ class SonataConfig:
         ]
 
     @property
-    def parsedStimuli(self) -> list:
-        """Read the inputs information parsed by libsonata,
-        and convert them to the internal parameters used by StimulusManager
-        """
-        item_translation = {
-            "module": "Pattern",
-            "input_type": "Mode",
-            "random_seed": "Seed",
-            "series_resistance": "RS",
-            "node_set": "Target",
-            "sd_percent": "SDPercent",
-            "relative_skew": "RelativeSkew",
-        }
-        input_type_translation = {
-            "spikes": "Current",
-            "current_clamp": "Current",
-            "voltage_clamp": "Voltage",
-            "extracellular_stimulation": "Extracellular",
-            "conductance": "Conductance",
-        }
-        module_translation = {"seclamp": "SEClamp", "subthreshold": "SubThreshold"}
-
-        stimuli = []
-        # TODO: loop over self._sim_conf.inputs() list after updating SONATA SPEC and libsonata API,
-        # The order of stimulus injection could lead to minor difference on the results
-        # so need to preserve it as in the config file
-        for name in self._sim_conf.list_input_names:
-            stimulus = self._translate_dict(item_translation, self._sim_conf.input(name))
-            self._adapt_libsonata_fields(stimulus)
-            stimulus["Pattern"] = module_translation.get(
-                stimulus["Pattern"], snake_to_camel(stimulus["Pattern"])
-            )
-            stimulus["Mode"] = input_type_translation.get(stimulus["Mode"], stimulus["Mode"])
-            stimulus["Name"] = name
-            if stimulus["Pattern"] == "SpatiallyUniformEField":
-                fields = [
-                    EField(
-                        duration=self._sim_conf.input(name).duration,
-                        delay=self._sim_conf.input(name).delay,
-                        ex=field.Ex,
-                        ey=field.Ey,
-                        ez=field.Ez,
-                        frequency=field.frequency,
-                        phase=field.phase,
-                        ramp_up_time=self._sim_conf.input(name).ramp_up_time,
-                        ramp_down_time=self._sim_conf.input(name).ramp_down_time,
-                    )
-                    for field in self._sim_conf.input(name).fields
-                ]
-                stimulus["Fields"] = fields
-            stimuli.append(stimulus)
-
-        return stimuli
+    def parsedStimuli(self) -> dict[str, libsonata.SimulationConfig.InputBase]:
+        # In the order of the config file, since the order of injection affects the results
+        return {name: self._sim_conf.input(name) for name in self._sim_conf.list_input_names}
 
     @property
     def parsedReports(self):
@@ -351,44 +300,3 @@ class SonataConfig:
     @property
     def parsedModifications(self):
         return self._sim_conf.conditions.modifications()
-
-    @staticmethod
-    def _adapt_libsonata_fields(rep):
-        for key in rep:
-            # Convert enums to its string representation
-            if key in {
-                "Type",
-                "Sections",
-                "Scaling",
-                "Compartments",
-                "Mode",
-                "Pattern",
-                "SpikeLocation",
-            } and not isinstance(rep[key], str):
-                rep[key] = rep[key].name
-            # Convert comma separated variable names to space separated
-            if key == "ReportOn":
-                rep[key] = rep[key].replace(",", " ")
-            # Get the int value of the enum
-            elif key == "SecondOrder":
-                rep[key] = int(rep[key])
-
-    @staticmethod
-    def _translate_dict(item_translation, libsonata_obj) -> dict:
-        """Translate SONATA/libsonata key names (snake_case) to Neurodamus internal paramters"""
-        attrs = [
-            x
-            for x in dir(libsonata_obj)
-            if not x.startswith("__") and not callable(getattr(libsonata_obj, x))
-        ]
-        result = {}
-        for att in attrs:
-            key = item_translation.get(att, snake_to_camel(att))
-            parsed_value = getattr(libsonata_obj, att)
-            if parsed_value is not None:
-                result[key] = parsed_value
-        return result
-
-
-def snake_to_camel(word):
-    return "".join(x.capitalize() or "_" for x in word.split("_"))

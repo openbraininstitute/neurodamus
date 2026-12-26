@@ -559,7 +559,6 @@ def test_neuron_report_with_efields(create_tmp_simulation_config_file, ref_peak)
     assert len(cell0_voltage_vec) == 21 * 23  # 21 time steps * 23 compartments
     peaks_pos = find_peaks(cell0_voltage_vec, prominence=1)[0]
     npt.assert_allclose(peaks_pos, ref_peak)
-    n.clear_model()  # clear up the reporting vector, required for the next run.
 
 
 @pytest.mark.parametrize(

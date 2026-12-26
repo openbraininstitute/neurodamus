@@ -2,6 +2,7 @@ import json
 import os
 from tempfile import NamedTemporaryFile
 
+import libsonata
 import numpy.testing as npt
 import pytest
 
@@ -138,13 +139,14 @@ def test_sonata_parse_synapse_replay_input(create_tmp_simulation_config):
     SimConfig.init(create_tmp_simulation_config, {})
 
     assert len(SimConfig.settings.stimuli) == 1
-    spikes_replay = SimConfig.settings.stimuli[0]
-    assert spikes_replay["Target"] == "RingB"
-    assert spikes_replay["Mode"] == "Current"
-    assert spikes_replay["Pattern"] == "SynapseReplay"
-    assert spikes_replay["Delay"] == 0.0
-    assert spikes_replay["Duration"] == 50.0
-    assert spikes_replay["SpikeFile"] == INPUT_SPIKES_FILE
+    spikes_replay = SimConfig.settings.stimuli["spikeReplay"]
+    assert isinstance(spikes_replay, libsonata.SimulationConfig.SynapseReplay)
+    assert spikes_replay.node_set == "RingB"
+    assert spikes_replay.input_type == libsonata.SimulationConfig.InputBase.InputType.spikes
+    assert spikes_replay.module == libsonata.SimulationConfig.InputBase.Module.synapse_replay
+    assert spikes_replay.delay == 0.0
+    assert spikes_replay.duration == 50.0
+    assert spikes_replay.spike_file == INPUT_SPIKES_FILE
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [

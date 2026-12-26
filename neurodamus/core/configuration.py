@@ -224,8 +224,8 @@ class _SimConfig:
     """The configuration of the current run.
 
     ``settings`` is what the configuration files say, with the overrides from
-    ``cli_options`` applied. ``runtime`` is what follows from the two. ``init``
-    replaces all three, so nothing is kept from a previous run.
+    ``cli_options`` applied. ``runtime`` is what follows from the two.
+    A process runs a single simulation: call ``init`` once.
     """
 
     def __init__(self):
@@ -258,9 +258,7 @@ class _SimConfig:
             sim_config: A ``libsonata.SimulationConfig`` instance.
             cli_options: A dictionary of CLI options.
         """
-        self.settings = None
         self.cli_options = CliOptions.from_dict(cli_options)
-        self.runtime = RuntimeSettings()
         self.settings = load_simulation_config(sim_config)
 
         logging.info("Initializing Simulation Configuration and Validation")
@@ -430,43 +428,6 @@ class _SimConfig:
 SimConfig = _SimConfig()
 
 
-def _check_params(
-    section_name,
-    data,
-    required_fields,
-    numeric_fields=(),
-    non_negatives=(),
-    valid_values=None,
-):
-    """Generic function to check a dict-like data set conforms to the field prescription"""
-    for param in required_fields:
-        if param not in data:
-            raise ConfigurationError(
-                f"simulation config mandatory param not present: [{section_name}] {param}"
-            )
-    for param in set(numeric_fields + non_negatives):
-        val = data.get(param)
-        try:
-            val and float(val)
-        except ValueError as e:
-            raise ConfigurationError(
-                f"simulation config param must be numeric: [{section_name}] {param}"
-            ) from e
-    for param in non_negatives:
-        val = data.get(param)
-        if val and float(val) < 0:
-            raise ConfigurationError(
-                f"simulation config param must be positive: [{section_name}] {param}"
-            )
-
-    for param, valid in (valid_values or {}).items():
-        val = data.get(param)
-        if val and val not in valid:
-            raise ConfigurationError(
-                f"simulation config param value is invalid: [{section_name}] {param} = {val}"
-            )
-
-
 def _loadbal_mode(config: _SimConfig):
     cli_args = config.cli_options
     if Feature.LoadBalance not in cli_args.restrict_features:
@@ -478,74 +439,27 @@ def _loadbal_mode(config: _SimConfig):
 
 
 def _stimulus_params(config: _SimConfig):
-    required_fields = (
-        "Mode",
-        "Pattern",
-        "Duration",
-        "Delay",
-    )
-    numeric_fields = (
-        "Dt",
-        "RiseTime",
-        "DecayTime",
-        "AmpMean",
-        "AmpVar",
-        "MeanPercent",
-        "SDPercent",
-        "RelativeSkew",
-        "AmpStart",
-        "AmpEnd",
-        "PercentStart",
-        "PercentEnd",
-        "PercentLess",
-        "Mean",
-        "Variance",
-        "Voltage",
-        "RS",
-    )
+    """Check what libsonata accepts, but Neurodamus can't simulate"""
+    sonata = libsonata.SimulationConfig
     non_negatives = (
-        "Duration",
-        "Delay",
-        "Rate",
-        "Frequency",
-        "Width",
-        "Lambda",
-        "Weight",
-        "Seed",
-        "RampUpTime",
-        "RampDownTime",
+        "delay",
+        "frequency",
+        "ramp_down_time",
+        "ramp_up_time",
+        "random_seed",
+        "rate",
+        "width",
     )
-    valid_values = {
-        "Mode": ("Current", "Voltage", "Conductance", "spikes", "Extracellular"),
-        "Pattern": {
-            "Hyperpolarizing",
-            "Linear",
-            "Noise",
-            "Pulse",
-            "RelativeLinear",
-            "RelativeShotNoise",
-            "SEClamp",
-            "ShotNoise",
-            "Sinusoidal",
-            "SubThreshold",
-            "SynapseReplay",
-            "OrnsteinUhlenbeck",
-            "AbsoluteShotNoise",
-            "RelativeOrnsteinUhlenbeck",
-            "SpatiallyUniformEField",
-            "Replay",
-        },
-    }
-    for stim in config.settings.stimuli:
-        _check_params(
-            "Stimulus " + stim["Name"],
-            stim,
-            required_fields,
-            numeric_fields,
-            non_negatives,
-            valid_values,
-        )
-        if stim["Mode"] == "Extracellular":
+    for name, stim in config.settings.stimuli.items():
+        if isinstance(stim, sonata.Poisson):
+            raise ConfigurationError(f"Stimulus {name}: unsupported module {stim.module.name}")
+        if isinstance(stim, sonata.SynapseReplay) and not stim.node_set:
+            raise ConfigurationError(f"Stimulus {name}: synapse_replay requires a node_set")
+        for param in non_negatives:
+            value = getattr(stim, param, None)
+            if value is not None and value < 0:
+                raise ConfigurationError(f"Stimulus {name}: {param} must not be negative")
+        if isinstance(stim, sonata.SpatiallyUniformEField):
             config.runtime.has_extracellular_stimulus = True
 
 
@@ -1121,16 +1035,16 @@ def check_connections_configure(config: _SimConfig, target_manager) -> None:
 def check_cell_requirements(config: _SimConfig, target_manager) -> None:
     """Collect the node properties which the stimuli need, by population"""
     prop = "@dynamics:input_resistance"
-    for stim in config.settings.stimuli:
-        target_or_cs_name = stim["Target"] if "Target" in stim else stim["CompartmentSet"]
-        if stim["Mode"] == "Conductance" and stim["Pattern"] in {
-            "RelativeShotNoise",
-            "RelativeOrnsteinUhlenbeck",
-        }:
+    sonata = libsonata.SimulationConfig
+    for stim in config.settings.stimuli.values():
+        if stim.input_type == sonata.InputBase.InputType.conductance and isinstance(
+            stim, (sonata.RelativeShotNoise, sonata.RelativeOrnsteinUhlenbeck)
+        ):
+            target_or_cs_name = stim.node_set or stim.compartment_set
             # NOTE: use target_manager to read the population names of hoc or NodeSet targets
             population_names = (
                 target_manager.get_target(target_or_cs_name).population_names
-                if "Target" in stim
+                if stim.node_set
                 else [target_manager.get_compartment_set(target_or_cs_name).population]
             )
             for population in population_names:

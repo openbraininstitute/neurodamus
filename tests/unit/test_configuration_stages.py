@@ -10,6 +10,7 @@ from tests.conftest import RINGTEST_DIR
 from neurodamus.core import NeuronWrapper as Nd
 from neurodamus.core.configuration import CliOptions, ConfigurationError, SimConfig
 from neurodamus.io.sonata_config import load_simulation_config
+from neurodamus.node import Node
 
 
 def simulation(**updates):
@@ -56,6 +57,61 @@ def test_invalid_configuration_does_not_initialize_neuron(tmp_path):
         SimConfig.init(simulation(), options)
 
 
+@pytest.mark.usefixtures("forbid_neuron_init")
+@pytest.mark.parametrize(
+    ("updates", "error"),
+    [
+        ({"delay": -1}, "delay must not be negative"),
+        ({"random_seed": -1}, "random_seed must not be negative"),
+        ({"module": "pulse", "amp_start": 1, "frequency": -1, "width": 1}, "frequency must not"),
+        ({"module": "pulse", "amp_start": 1, "frequency": 1, "width": -1}, "width must not"),
+        (
+            {"module": "poisson", "input_type": "spikes", "rate": 1, "weight": 1},
+            "unsupported module poisson",
+        ),
+    ],
+)
+def test_unsupported_stimulus(updates, error):
+    stimulus = {
+        "module": "ornstein_uhlenbeck",
+        "input_type": "current_clamp",
+        "node_set": "RingA",
+        "delay": 0,
+        "duration": 10,
+        "tau": 2,
+        "mean": 0,
+        "sigma": 1,
+    }
+    with pytest.raises(ConfigurationError, match=f"Stimulus noisy: {error}"):
+        SimConfig.init(simulation(inputs={"noisy": stimulus | updates}), {})
+
+
+@pytest.mark.usefixtures("forbid_neuron_init")
+def test_synapse_replay_requires_node_set():
+    replay = {
+        "module": "synapse_replay",
+        "input_type": "spikes",
+        "compartment_set": "somas",
+        "delay": 0,
+        "duration": 10,
+        "spike_file": "input_spikes.h5",
+    }
+    with pytest.raises(ConfigurationError, match="Stimulus spikes: synapse_replay requires a node"):
+        SimConfig.init(simulation(inputs={"spikes": replay}), {})
+
+
+def test_node_validates_before_loading_mechanisms(tmp_path, monkeypatch):
+    def unexpected_init(*_args):
+        pytest.fail("Mechanisms must not be loaded")
+
+    monkeypatch.setattr(type(Nd), "_init", unexpected_init)
+    log_file = tmp_path / "logs" / "run.log"
+    config = simulation(output={"output_dir": str(tmp_path), "log_file": str(log_file)})
+    with pytest.raises(ConfigurationError, match="only compatible with CoreNEURON"):
+        Node(config, {"build_model": False})
+    assert "Initializing Simulation Configuration and Validation" in log_file.read_text()
+
+
 def test_cli_options_ignore_unknown_and_none():
     options = CliOptions.from_dict({"dry_run": True, "simulate_model": None, "use_color": False})
     assert options == CliOptions(
@@ -73,16 +129,3 @@ def test_initialize_runtime_applies_settings():
     assert Nd.h.dt == pytest.approx(0.1)
     assert Nd.h.tstop == pytest.approx(10)
     assert "RingA" in SimConfig.settings.circuits
-
-
-def test_successive_initializations_do_not_keep_settings(tmp_path):
-    first, second = tmp_path / "first", tmp_path / "second"
-    SimConfig.init(simulation(), {"dry_run": True, "output_path": str(first)})
-    SimConfig.runtime.cell_requirements["RingA"] = {"property"}
-    assert SimConfig.cli_options.dry_run
-    assert SimConfig.settings.run.output_root == str(first)
-
-    SimConfig.init(simulation(output={"output_dir": str(second)}), {})
-    assert not SimConfig.cli_options.dry_run
-    assert SimConfig.settings.run.output_root == str(second)
-    assert SimConfig.runtime.cell_requirements == {}
