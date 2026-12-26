@@ -256,9 +256,9 @@ class Cell_V6(METype):  # ruff: ignore[non-camel-case-class-name]
     __slots__ = ("local_to_global_matrix", "segment_global_coords", "segment_local_coords")
 
     def __init__(self, gid, meinfo, circuit_conf):
-        mepath = circuit_conf.METypePath
-        morpho_path = circuit_conf.MorphologyPath
-        detailed_axon = circuit_conf.DetailedAxon
+        mepath = circuit_conf.models_dir
+        morpho_path = circuit_conf.morphologies_dir
+        detailed_axon = circuit_conf.detailed_axon
         self.segment_global_coords = {}  # {section_name: list of all segments global coordinates}
         self.segment_local_coords = {}  # {section_name: list of all segments local coordinates}
         super().__init__(gid, mepath, meinfo.emodel_tpl, morpho_path, meinfo, detailed_axon)

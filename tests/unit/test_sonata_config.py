@@ -39,6 +39,7 @@ def test_parse_base():
 ], indirect=True)
 def test_parse_run(create_tmp_simulation_config):
     SimConfig.init(create_tmp_simulation_config, {})
+    SimConfig.initialize_runtime()
     # RNGSettings in hoc correctly initialized from Sonata
     assert SimConfig.rng_info.getGlobalSeed() == 1122
     assert SimConfig.rng_info.getStimulusSeed() == 42
@@ -75,6 +76,7 @@ def test_extracellular_calcium_warning(create_tmp_simulation_config, caplog):
     setup_logging.logging_initted = True
     with caplog.at_level(logging.WARNING):
         SimConfig.init(create_tmp_simulation_config, {})
+        SimConfig.initialize_runtime()
         assert ("Value of cao_CR_GluSynapse (2.0) is not the same as extracellular_calcium (1.2)"
                 in caplog.text)
 
@@ -98,7 +100,7 @@ def test_extracellular_calcium_warning(create_tmp_simulation_config, caplog):
 def test_parse_conditions(create_tmp_simulation_config):
     SimConfig.init(create_tmp_simulation_config, {})
 
-    cond = SimConfig._simulation_config.parsedConditions
+    cond = SimConfig.conditions
     assert cond.randomize_gaba_rise_time == False
     assert cond.mechanisms["ProbAMPANMDA_EMS"]["init_depleted"] == False
     assert cond.mechanisms["ProbAMPANMDA_EMS"]["minis_single_vesicle"] == True
@@ -118,6 +120,7 @@ def test_parse_conditions(create_tmp_simulation_config):
 ], indirect=True)
 def test_parse_seeds(create_tmp_simulation_config):
     SimConfig.init(create_tmp_simulation_config, {})
+    SimConfig.initialize_runtime()
     assert SimConfig.rng_info.getGlobalSeed() == 12345
     assert SimConfig.rng_info.getStimulusSeed() == 1122
     assert SimConfig.rng_info.getIonChannelSeed() == 0

@@ -8,7 +8,8 @@ import pytest
 from tests.conftest import RINGTEST_DIR
 
 from neurodamus.cell_distributor import CellDistributor, LoadBalance
-from neurodamus.core.configuration import CircuitConfig, ConfigurationError, LoadBalanceMode
+from neurodamus.core.configuration import ConfigurationError, LoadBalanceMode
+from neurodamus.io.population_config import NodePopulationConfig, PopulationLocation
 from neurodamus.core.nodeset import SelectionNodeSet
 from neurodamus.target_manager import NodesetTarget, TargetSpec
 
@@ -88,24 +89,20 @@ def test_loadbal_subtarget(target_manager, caplog):
 def circuit_conf_bigcell():
     """Test nodes file contains 1 big cell with 10 dendrites + 2 small cells with 2 dendrites"""
     circuit_base = str(RINGTEST_DIR)
-    return CircuitConfig(
-        CellLibraryFile=circuit_base + "/nodes_A_bigcell.h5",
-        METypePath=circuit_base + "/hoc",
-        MorphologyPath=circuit_base + "/morphologies/asc",
-        nrnPath=False,  # no connectivity
-        CircuitTarget="All",
+    return NodePopulationConfig(
+        location=PopulationLocation(circuit_base + "/nodes_A_bigcell.h5", None),
+        models_dir=circuit_base + "/hoc",
+        morphologies_dir=circuit_base + "/morphologies/asc",
     )
 
 @pytest.fixture
 def circuit_conf():
     """Test nodes file contains 3 small cells with 2 dendrites each"""
     circuit_base = str(RINGTEST_DIR)
-    return CircuitConfig(
-        CellLibraryFile=circuit_base + "/nodes_A.h5",
-        METypePath=circuit_base + "/hoc",
-        MorphologyPath=circuit_base + "/morphologies/asc",
-        nrnPath=False,  # no connectivity
-        CircuitTarget="All",
+    return NodePopulationConfig(
+        location=PopulationLocation(circuit_base + "/nodes_A.h5", None),
+        models_dir=circuit_base + "/hoc",
+        morphologies_dir=circuit_base + "/morphologies/asc",
     )
 
 def test_load_balance_integrated(target_manager, circuit_conf):
@@ -113,7 +110,7 @@ def test_load_balance_integrated(target_manager, circuit_conf):
     cell_manager = CellDistributor(circuit_conf, target_manager)
     cell_manager.load_nodes()
 
-    lbal = LoadBalance(1, circuit_conf.CellLibraryFile, "RingA", target_manager, 3)
+    lbal = LoadBalance(1, circuit_conf.nodes_file, "RingA", target_manager, 3)
     t1 = TargetSpec("All", "RingA")
     assert not lbal._cx_valid(t1)
 
@@ -140,7 +137,7 @@ def test_MultiSplit_bigcell(target_manager, circuit_conf_bigcell, capsys):
     cell_manager = CellDistributor(circuit_conf_bigcell, target_manager)
     cell_manager.load_nodes()
     lbal = LoadBalance(
-        LoadBalanceMode.MultiSplit, circuit_conf_bigcell.CellLibraryFile, "RingA", target_manager, 2
+        LoadBalanceMode.MultiSplit, circuit_conf_bigcell.nodes_file, "RingA", target_manager, 2
     )
     t1 = TargetSpec("All", "RingA")
     assert not lbal._cx_valid(t1)
@@ -188,7 +185,7 @@ def test_MultiSplit(target_manager, circuit_conf, capsys):
     cell_manager = CellDistributor(circuit_conf, target_manager)
     cell_manager.load_nodes()
     lbal = LoadBalance(
-        LoadBalanceMode.MultiSplit, circuit_conf.CellLibraryFile, "RingA", target_manager, 2
+        LoadBalanceMode.MultiSplit, circuit_conf.nodes_file, "RingA", target_manager, 2
     )
     t1 = TargetSpec("All", "RingA")
     assert not lbal._cx_valid(t1)
@@ -221,7 +218,7 @@ def test_WholeCell(target_manager, circuit_conf, capsys):
     cell_manager = CellDistributor(circuit_conf, target_manager)
     cell_manager.load_nodes()
     lbal = LoadBalance(
-        LoadBalanceMode.WholeCell, circuit_conf.CellLibraryFile, "RingA", target_manager, 2
+        LoadBalanceMode.WholeCell, circuit_conf.nodes_file, "RingA", target_manager, 2
     )
     t1 = TargetSpec("All", "RingA")
     assert not lbal._cx_valid(t1)
@@ -242,7 +239,7 @@ def test_WholeCell_bigcell(target_manager, circuit_conf_bigcell, capsys):
     cell_manager = CellDistributor(circuit_conf_bigcell, target_manager)
     cell_manager.load_nodes()
     lbal = LoadBalance(
-        LoadBalanceMode.WholeCell, circuit_conf_bigcell.CellLibraryFile, "RingA", target_manager, 2
+        LoadBalanceMode.WholeCell, circuit_conf_bigcell.nodes_file, "RingA", target_manager, 2
     )
     t1 = TargetSpec("All", "RingA")
     with lbal.generate_load_balance(t1, cell_manager):
