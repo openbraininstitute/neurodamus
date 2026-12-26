@@ -73,7 +73,7 @@ def test_report_and_target_names_holding_whitespace(create_tmp_simulation_config
 
     # Unless libsonatareport is linked, CoreNEURON writes no report files, so stand-ins named
     # as it names them check that the run gives them back their SONATA names.
-    output_root = Path(SimConfig.settings.run.output_root)
+    output_root = Path(SimConfig.settings.output_root)
     output_root.mkdir(parents=True, exist_ok=True)
     for file_name in ("soma_v.h5", "lfp_report.h5"):
         (output_root / file_name).write_text(file_name)

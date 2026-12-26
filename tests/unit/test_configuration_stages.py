@@ -8,8 +8,12 @@ import pytest
 from tests.conftest import RINGTEST_DIR
 
 from neurodamus.core import NeuronWrapper as Nd
-from neurodamus.core.configuration import CliOptions, ConfigurationError, SimConfig
-from neurodamus.io.sonata_config import load_simulation_config
+from neurodamus.core.configuration import (
+    CliOptions,
+    ConfigurationError,
+    SimConfig,
+    load_simulation_config,
+)
 from neurodamus.node import Node
 
 
@@ -46,7 +50,7 @@ def test_loading_does_not_initialize_neuron():
 def test_init_does_not_initialize_neuron(tmp_path):
     SimConfig.init(simulation(), {"output_path": str(tmp_path)})
     assert SimConfig.use_neuron
-    assert SimConfig.settings.run.output_root == str(tmp_path)
+    assert SimConfig.settings.output_root == str(tmp_path)
     assert SimConfig.runtime.rng_info is None
 
 
@@ -110,6 +114,13 @@ def test_node_validates_before_loading_mechanisms(tmp_path, monkeypatch):
     with pytest.raises(ConfigurationError, match="only compatible with CoreNEURON"):
         Node(config, {"build_model": False})
     assert "Initializing Simulation Configuration and Validation" in log_file.read_text()
+
+
+def test_settings_require_init():
+    assert not SimConfig.is_loaded
+    assert SimConfig.use_neuron
+    with pytest.raises(RuntimeError, match=r"call SimConfig.init\(\) first"):
+        _ = SimConfig.settings
 
 
 def test_cli_options_ignore_unknown_and_none():

@@ -8,6 +8,7 @@ import pytest
 
 from tests.conftest import RINGTEST_DIR
 
+from neurodamus.core.configuration import load_simulation_config
 from neurodamus.io.population_config import (
     ConnectionTypes,
     EdgePopulationConfig,
@@ -15,7 +16,6 @@ from neurodamus.io.population_config import (
     PopulationLocation,
     PopulationTarget,
 )
-from neurodamus.io.sonata_config import SonataConfig, load_simulation_config
 
 
 @pytest.mark.parametrize(
@@ -75,8 +75,10 @@ def load_edges(monkeypatch):
         nodes = {"A": "biophysical", "astro": "astrocyte"}
         if vasculature:
             nodes["vessels"] = "vasculature"
-        networks = {"nodes": [{"populations": nodes}], "edges": [{"populations": list(edges)}]}
+        networks = {"edges": [{"populations": list(edges)}]}
         circuit = SimpleNamespace(
+            node_sets_path="",
+            node_populations=set(nodes),
             expanded_json=json.dumps({"networks": networks}),
             edge_population=edges.get,
             edge_population_properties=lambda name: SimpleNamespace(
@@ -91,19 +93,24 @@ def load_edges(monkeypatch):
             ),
         )
         monkeypatch.setattr(libsonata.CircuitConfig, "from_file", lambda _path: circuit)
-        return SonataConfig(SimpleNamespace(network="/circuit_config.json", node_set="All"))
+        contents = {
+            "network": "/circuit_config.json",
+            "node_set": "All",
+            "run": {"random_seed": 1, "dt": 0.1, "tstop": 1},
+        }
+        return load_simulation_config(libsonata.SimulationConfig(json.dumps(contents), "/"))
 
     return load
 
 
 def test_edges_keep_the_order_of_the_circuit(load_edges):
     config = load_edges(_edge("gap", type_="electrical"), _edge("second"), _edge("first"))
-    assert [edge.location.population for edge in config.parsedEdges] == ["gap", "second", "first"]
+    assert [edge.location.population for edge in config.edges] == ["gap", "second", "first"]
 
 
 def test_neuroglial_edges_are_reversed(load_edges):
     config = load_edges(_edge("glia", "astro", "A", "synapse_astrocyte"))
-    (edge,) = config.parsedEdges
+    (edge,) = config.edges
     assert (edge.source, edge.destination) == ("A", "astro")
     assert (edge.file_source, edge.file_target) == ("astro", "A")
 
@@ -111,14 +118,14 @@ def test_neuroglial_edges_are_reversed(load_edges):
 def test_gliovascular_edges_get_the_vasculature(load_edges):
     endfeet = _edge("endfeet", "vessels", "astro", "endfoot")
     config = load_edges(endfeet)
-    assert "vessels" not in config.Circuit
-    assert config.parsedEdges[0].vasculature_path == "/vessels.h5"
+    assert "vessels" not in config.circuits
+    assert config.edges[0].vasculature_path == "/vessels.h5"
 
     config = load_edges(endfeet, vasculature=False)
-    assert config.parsedEdges[0].vasculature_path is None
+    assert config.edges[0].vasculature_path is None
 
 
 def test_unhandled_edge_type_is_skipped(load_edges, caplog):
     config = load_edges(_edge("odd", type_="odd_type"))
-    assert not config.parsedEdges
+    assert not config.edges
     assert "Unhandled synapse type: odd_type" in caplog.text

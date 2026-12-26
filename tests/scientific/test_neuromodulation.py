@@ -29,7 +29,7 @@ def test_neuromodulation_sims(create_tmp_simulation_config_file):
     nd.run()
 
     if SimConfig.use_coreneuron:
-        spike_dat = Path(SimConfig.settings.run.output_root) / SimConfig.settings.run.spikes_file
+        spike_dat = Path(SimConfig.settings.output_root) / SimConfig.settings.spikes_file
         obtained_timestamps, obtained_spike_gids = SpikeManager._read_spikes_sonata(spike_dat, "All")
     else:
         obtained_timestamps = nd._spike_vecs[0][0].as_numpy()

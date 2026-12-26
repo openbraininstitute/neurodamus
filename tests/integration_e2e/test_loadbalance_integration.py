@@ -73,7 +73,7 @@ def test_loadbal_integration(create_tmp_simulation_config_file):
     # Gid should be without offset (1 instead of 1001)
     assert int(lines[3].split()[0]) == 1, "gid 1 not found."
 
-    spike_dat = Path(SimConfig.settings.run.output_root) / SimConfig.settings.run.spikes_file
+    spike_dat = Path(SimConfig.settings.output_root) / SimConfig.settings.spikes_file
 
     timestamps_A, gids_A = SpikeManager._read_spikes_sonata(spike_dat, "NodeA")
     assert len(timestamps_A) == 21

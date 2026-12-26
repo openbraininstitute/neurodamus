@@ -461,7 +461,7 @@ class METypeItem:
         cli_opts = SimConfig.cli_options
         self.local_to_global_matrix = (
             self._make_coord_map_matrix(position, rotation, scale)
-            if SimConfig.settings is None  # not part of a simulation
+            if not SimConfig.is_loaded  # not part of a simulation
             or cli_opts.enable_coord_mapping
             or SimConfig.runtime.has_extracellular_stimulus
             else False

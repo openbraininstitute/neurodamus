@@ -1,11 +1,11 @@
+import logging
 from pathlib import Path
 
 import libsonata
 import numpy as np
 
 from . import NeuronWrapper as Nd
-from .configuration import SimConfig
-from neurodamus.io.lfp_reader import LFPFileReader
+from .configuration import SimConfig, open_electrodes_file
 from neurodamus.metype import BaseCell
 
 
@@ -53,7 +53,23 @@ class CompartmentMapping:
         return num_segments
 
     @staticmethod
-    def _interleave_lfp_factors(readers, gid, pop_info):
+    def _get_lfp_factors(
+        populations: dict[str, libsonata.ElectrodePopulation], gid: int, pop_info: tuple[str, int]
+    ) -> np.ndarray | None:
+        """The factors of a cell: (n_compartments, n_electrodes), None if the file has none."""
+        population_name, offset = pop_info
+        node_id = gid - offset
+        if node_id >= 0 and (population := populations.get(population_name)):
+            factors = population.get(libsonata.Selection([node_id])).data
+            if factors.size:
+                return factors
+        logging.warning(
+            "Node id %d of population %s not found in the electrodes file", node_id, population_name
+        )
+        return None
+
+    @classmethod
+    def _interleave_lfp_factors(cls, electrode_files, gid, pop_info):
         """Build interleaved LFP factors and electrode offsets for a gid.
 
         Each report provides a (n_compartments, n_electrodes) scaling matrix.
@@ -79,8 +95,8 @@ class CompartmentMapping:
         matrices = []
         cumulative = 0
 
-        for reader in readers:
-            matrix = reader.get_scaling_matrix(gid, pop_info)
+        for populations in electrode_files:
+            matrix = cls._get_lfp_factors(populations, gid, pop_info)
             n_elec = matrix.shape[1] if matrix is not None else 0
             cumulative += n_elec
             electrode_offsets.append(cumulative)
@@ -113,11 +129,11 @@ class CompartmentMapping:
         """
         gidvec = self.cell_distributor.getGidListForProcessor()
 
-        # Open LFP electrode readers from reports (validates structure upfront). CoreNEURON numbers
-        # the LFP reports in the order report.conf lists them, which holds the enabled reports in
-        # the order of SimConfig.settings.reports, so the readers have to follow the same reports.
-        readers = [
-            LFPFileReader(rep_conf.electrodes_file)
+        # CoreNEURON numbers the LFP reports in the order report.conf lists them, which holds the
+        # enabled reports in the order of SimConfig.settings.reports, so the electrode files have
+        # to follow the same reports.
+        electrode_files = [
+            open_electrodes_file(rep_conf.electrodes_file)
             for rep_conf in SimConfig.settings.reports.values()
             if rep_conf.type == libsonata.SimulationConfig.Report.Type.lfp and rep_conf.enabled
         ]
@@ -126,7 +142,7 @@ class CompartmentMapping:
             cell = self.cell_distributor.get_cell(gid)
             pop_info = self.cell_distributor.getPopulationInfo(gid)
             all_lfp_factors, electrode_offsets = self._interleave_lfp_factors(
-                readers, gid, pop_info
+                electrode_files, gid, pop_info
             )
 
             offsets_vec = Nd.Vector(electrode_offsets)

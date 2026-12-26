@@ -11,7 +11,7 @@ from libsonata import EdgeStorage, ElementReportReader, SimulationConfig, SpikeR
 
 from neurodamus.core import NeuronWrapper as Nd
 from neurodamus.core.configuration import SimConfig
-from neurodamus.io.sonata_config import EField
+from neurodamus.core.stimuli import EField
 from neurodamus.report import Report
 from neurodamus.report_parameters import create_report_parameters
 from neurodamus.target_manager import TargetManager, TargetSpec
@@ -299,7 +299,7 @@ def record_compartment_reports(target_manager: TargetManager, nd_t=0):  # noqa: 
         rep_params = create_report_parameters(
             sim_end=SimConfig.settings.run.tstop,
             nd_t=nd_t,
-            output_root=SimConfig.settings.run.output_root,
+            output_root=SimConfig.settings.output_root,
             rep_name=rep_name,
             rep_conf=rep_conf,
             target=target,

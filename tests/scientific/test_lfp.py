@@ -35,7 +35,7 @@ def test_weights_file(tmp_path):
     """Generate a synthetic LFP weights file for v5_sonata tests."""
     populations = {
         "default": [42, 0, 4],
-        "other_pop": [77777, 88888]
+        "other_pop": [77777, 88888, 99999]
     }
 
     test_file = h5py.File(tmp_path / "test_file.h5", 'w')
@@ -64,7 +64,9 @@ def test_weights_file(tmp_path):
             incrementy -= 0.0032
         electrodes_group.create_dataset("scaling_factors", dtype='f8', data=matrix)
 
-    return test_file, str(tmp_path / "test_file.h5")
+    # libsonata has its own HDF5 library, which cannot open a file still open for writing here
+    test_file.close()
+    return str(tmp_path / "test_file.h5")
 
 
 def _read_sonata_lfp_file(lfp_file):
@@ -78,7 +80,6 @@ def _read_sonata_lfp_file(lfp_file):
 
 
 def test_v5_sonata_lfp(test_weights_file, create_simulation_config_file_factory, tmp_path):
-    _, lfp_weights_file = test_weights_file
     with open(str(SIM_DIR / "v5_sonata" / "simulation_config_mini.json")) as f:
         sim_config_data = json.load(f)
     params = {
@@ -90,7 +91,7 @@ def test_v5_sonata_lfp(test_weights_file, create_simulation_config_file_factory,
                 "lfp": {
                     "type": "lfp",
                     "cells": "Mosaic",
-                    "electrodes_file": lfp_weights_file,
+                    "electrodes_file": test_weights_file,
                     "dt": 0.1,
                     "start_time": 0.0,
                     "end_time": 1.0
@@ -108,7 +109,7 @@ def test_v5_sonata_lfp(test_weights_file, create_simulation_config_file_factory,
     t7_data = np.array([0.00029265403, -0.0009364929, 0.001548515, -0.004955248])
     node_ids = np.array([0, 4])
     result_ids, result_data = _read_sonata_lfp_file(
-        Path(SimConfig.settings.run.output_root) / "lfp.h5")["default"]
+        Path(SimConfig.settings.output_root) / "lfp.h5")["default"]
 
     npt.assert_allclose(result_data.data[3], t3_data)
     npt.assert_allclose(result_data.data[7], t7_data)
@@ -179,7 +180,7 @@ def test_ringcircuit_lfp(create_tmp_simulation_config_file):
     nd.run()
 
     # compare results with refs
-    lfp_data = _read_sonata_lfp_file(Path(SimConfig.settings.run.output_root) / "lfp_report.h5")
+    lfp_data = _read_sonata_lfp_file(Path(SimConfig.settings.output_root) / "lfp_report.h5")
     result_ids, result_data = lfp_data["RingA"]
 
     node_ids = np.array([0, 1, 2])
@@ -234,8 +235,8 @@ def test_ringcircuit_lfp_sum(create_tmp_simulation_config_file):
     nd = Neurodamus(create_tmp_simulation_config_file)
     nd.run()
 
-    by_cell = libsonata.ElementReportReader(Path(SimConfig.settings.run.output_root) / "lfp_by_cell.h5")
-    summed = libsonata.ElementReportReader(Path(SimConfig.settings.run.output_root) / "lfp_sum.h5")
+    by_cell = libsonata.ElementReportReader(Path(SimConfig.settings.output_root) / "lfp_by_cell.h5")
+    summed = libsonata.ElementReportReader(Path(SimConfig.settings.output_root) / "lfp_sum.h5")
     assert sorted(summed.get_population_names()) == ["RingA", "RingB"]
     for population, num_electrodes in (("RingA", 2), ("RingB", 3)):
         per_cell = by_cell[population].get()
@@ -279,7 +280,7 @@ def test_multi_lfp_report_single_A(create_tmp_simulation_config_file):
     nd = Neurodamus(create_tmp_simulation_config_file)
     nd.run()
 
-    lfp_data = _read_sonata_lfp_file(Path(SimConfig.settings.run.output_root) / "lfp_report_A.h5")
+    lfp_data = _read_sonata_lfp_file(Path(SimConfig.settings.output_root) / "lfp_report_A.h5")
     result_ids, result_data = lfp_data["RingA"]
 
     assert list(result_ids) == [0, 1, 2]
@@ -315,7 +316,7 @@ def test_multi_lfp_report_single_B(create_tmp_simulation_config_file):
     nd = Neurodamus(create_tmp_simulation_config_file)
     nd.run()
 
-    lfp_data = _read_sonata_lfp_file(Path(SimConfig.settings.run.output_root) / "lfp_report_B.h5")
+    lfp_data = _read_sonata_lfp_file(Path(SimConfig.settings.output_root) / "lfp_report_B.h5")
     result_ids, result_data = lfp_data["RingA"]
 
     assert list(result_ids) == [0]
@@ -360,13 +361,13 @@ def test_multi_lfp_report_combined(create_tmp_simulation_config_file):
     nd.run()
 
     # Report A: RingA gids 0,1,2 with 3 electrodes
-    lfp_A = _read_sonata_lfp_file(Path(SimConfig.settings.run.output_root) / "lfp_report_A.h5")
+    lfp_A = _read_sonata_lfp_file(Path(SimConfig.settings.output_root) / "lfp_report_A.h5")
     result_ids_A, result_data_A = lfp_A["RingA"]
     assert list(result_ids_A) == [0, 1, 2]
     assert result_data_A.data.shape[1] == 9  # 3 gids * 3 electrodes
 
     # Report B: RingA_Cell0 gid 0 with 2 electrodes
-    lfp_B = _read_sonata_lfp_file(Path(SimConfig.settings.run.output_root) / "lfp_report_B.h5")
+    lfp_B = _read_sonata_lfp_file(Path(SimConfig.settings.output_root) / "lfp_report_B.h5")
     result_ids_B, result_data_B = lfp_B["RingA"]
     assert list(result_ids_B) == [0]
     assert result_data_B.data.shape[1] == 2  # 1 gid * 2 electrodes

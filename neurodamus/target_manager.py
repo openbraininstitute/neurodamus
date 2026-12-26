@@ -9,7 +9,7 @@ import libsonata
 import numpy as np
 
 from .core import NeuronWrapper as Nd
-from .core.configuration import ConfigurationError
+from .core.configuration import ConfigurationError, LoadedSimulationConfig
 from .core.nodeset import SelectionNodeSet
 from .utils import compat
 from .utils.logging import log_verbose
@@ -137,21 +137,21 @@ class TargetSpec:
 
 
 class TargetManager:
-    def __init__(self, run_conf):
+    def __init__(self, settings: LoadedSimulationConfig):
         """Initializes a new TargetManager"""
         self._cell_manager = None
         self._targets = {}
         self._section_access = {}
-        self._nodeset_reader = self._init_nodesets(run_conf)
-        self._compartment_sets = self._init_compartment_sets(run_conf)
+        self._nodeset_reader = self._init_nodesets(settings)
+        self._compartment_sets = self._init_compartment_sets(settings)
         # A list of the local node sets
         self.local_nodes = []
 
     @classmethod
-    def _init_nodesets(cls, run_conf):
-        config_nodeset_file = run_conf.config_node_sets_file
+    def _init_nodesets(cls, settings):
+        config_nodeset_file = settings.circuit_node_sets_file
         simulation_nodesets_file = None
-        target_file = run_conf.target_file
+        target_file = settings.node_sets_file
         if target_file.endswith(".json"):
             simulation_nodesets_file = target_file
         return (config_nodeset_file or simulation_nodesets_file) and NodeSetReader(
@@ -159,10 +159,10 @@ class TargetManager:
         )
 
     @staticmethod
-    def _init_compartment_sets(run_conf):
+    def _init_compartment_sets(settings):
         return (
-            libsonata.CompartmentSets.from_file(run_conf.compartment_sets_file)
-            if run_conf.compartment_sets_file
+            libsonata.CompartmentSets.from_file(settings.compartment_sets_file)
+            if settings.compartment_sets_file
             else {}
         )
 

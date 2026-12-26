@@ -1,5 +1,6 @@
-"""Runtime configuration"""
+"""Loading and validating the simulation configuration, and the settings of the run"""
 
+import json
 import logging
 import os
 import re
@@ -8,13 +9,19 @@ from collections.abc import Container, Generator
 from dataclasses import dataclass, field, fields
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 import libsonata
 
 from . import EngineBase
 from ._shmutils import SHMUtil
-from neurodamus.io.lfp_reader import LFPFileReader
-from neurodamus.io.sonata_config import LoadedSimulationConfig, load_simulation_config
+from neurodamus.io.population_config import (
+    ConnectionTypes,
+    EdgePopulationConfig,
+    NodePopulationConfig,
+    PopulationLocation,
+    PopulationTarget,
+)
 from neurodamus.utils.logging import log_verbose
 from neurodamus.utils.pyutils import StrEnumBase
 
@@ -49,10 +56,9 @@ class ConfigurationError(Exception):
 
 class GlobalConfig:
     verbosity = LogLevel.DEFAULT
-    debug_conn = os.getenv("ND_DEBUG_CONN", "")
+    debug_conn = [int(gid) for gid in os.getenv("ND_DEBUG_CONN", "").split(",") if gid]
     if debug_conn:
-        debug_conn = [int(gid) for gid in debug_conn.split(",")]
-        verbosity = 3
+        verbosity = LogLevel.DEBUG
 
     @classmethod
     def set_mpi(cls):
@@ -103,8 +109,8 @@ class CliOptions:
 
     cell_permute: str | None = None
     report_buffer_size: int | None = None
-    # None or "AUTO": build, unless CoreNEURON data exists already
-    build_model: bool | str | None = None
+    # "AUTO": build, unless CoreNEURON data exists already
+    build_model: bool | str = "AUTO"
     simulate_model: bool = True
     output_path: str | None = None
     keep_build: bool = False
@@ -134,6 +140,176 @@ class CliOptions:
         """Pick the known options; those which are unknown or None are ignored."""
         names = {f.name for f in fields(cls)}
         return cls(**{k: v for k, v in (options or {}).items() if k in names and v is not None})
+
+
+@dataclass
+class ConnectionOverride:
+    """Mutable version of ``libsonata.SimulationConfig.ConnectionOverride``."""
+
+    name: str
+    source: str
+    destination: str
+    weight: float | None
+    spont_minis: float | None = None
+    synapse_configure: str | None = None
+    modoverride: str | None = None
+    synapse_delay_override: float | None = None
+    delay: float = 0.0
+    neuromodulation_dtc: float | None = None
+    neuromodulation_strength: float | None = None
+
+    @classmethod
+    def from_libsonata(
+        cls, conn: libsonata.SimulationConfig.ConnectionOverride
+    ) -> "ConnectionOverride":
+        names = {f.name for f in fields(cls)} - {"destination"}
+        return cls(destination=conn.target, **{name: getattr(conn, name) for name in names})
+
+
+@dataclass
+class LoadedSimulationConfig:
+    """What the simulation and circuit configs say, with the CLI overrides once init() is done.
+
+    Loading this data does not initialize NEURON.
+    """
+
+    base_path: str
+    simulator: libsonata.SimulationConfig.SimulatorType
+    run: libsonata.SimulationConfig.Run
+    conditions: libsonata.SimulationConfig.Conditions
+    output_root: str
+    spikes_file: str
+    spikes_sort_order: libsonata.SimulationConfig.Output.SpikesSortOrder
+    node_set: str | None
+    node_sets_file: str
+    circuit_node_sets_file: str
+    compartment_sets_file: str
+    circuits: dict[str, NodePopulationConfig]
+    edges: list[EdgePopulationConfig]
+    connections: list[ConnectionOverride]
+    stimuli: dict[str, libsonata.SimulationConfig.InputBase]
+    reports: dict[str, libsonata.SimulationConfig.Report]
+    beta_features: dict
+
+
+def load_simulation_config(sim_config: libsonata.SimulationConfig) -> LoadedSimulationConfig:
+    """Load the simulation config, and the circuit config it refers to."""
+    circuit = libsonata.CircuitConfig.from_file(sim_config.network)
+    # libsonata returns the population names as sets, which each process iterates in its own order,
+    # but every rank has to see the same one. The nodes are sorted by engine and name later on. The
+    # order of the edges can affect the results: take it from the JSON, to keep that of the file.
+    node_names = sorted(circuit.node_populations)
+    edge_files = json.loads(circuit.expanded_json)["networks"].get("edges") or []
+    edge_names = [name for file in edge_files for name in file["populations"]]
+    return LoadedSimulationConfig(
+        base_path=sim_config.base_path,
+        simulator=sim_config.target_simulator,
+        run=sim_config.run,
+        conditions=sim_config.conditions,
+        output_root=sim_config.output.output_dir,
+        spikes_file=sim_config.output.spikes_file,
+        spikes_sort_order=sim_config.output.spikes_sort_order,
+        node_set=sim_config.node_set,
+        node_sets_file=sim_config.node_sets_file,
+        circuit_node_sets_file=circuit.node_sets_path,
+        compartment_sets_file=sim_config.compartment_sets_file,
+        circuits=_load_node_populations(circuit, node_names, sim_config.node_set),
+        edges=list(_load_edge_populations(circuit, edge_names, node_names)),
+        connections=[
+            ConnectionOverride.from_libsonata(conn) for conn in sim_config.connection_overrides()
+        ],
+        # In the order of the config file, since the order of injection affects the results
+        stimuli={name: sim_config.input(name) for name in sim_config.list_input_names},
+        # Sorted, since libsonata lists the names as a set, which each process iterates in its own
+        # order. Every rank has to see the same one: each lays out its cells' LFP electrode factors
+        # in this order, for CoreNEURON to read in the order of report.conf, written by rank 0.
+        reports={name: sim_config.report(name) for name in sorted(sim_config.list_report_names)},
+        beta_features=sim_config.beta_features,
+    )
+
+
+def _load_node_populations(
+    circuit: libsonata.CircuitConfig, names: list[str], node_set: str | None
+) -> dict[str, NodePopulationConfig]:
+    """Normalize every node population, except the vasculature."""
+    nodeset_name = node_set or ""
+    if not nodeset_name:
+        logging.warning("Simulating all populations from all node files...")
+
+    circuits = {}
+    for name in names:
+        properties = circuit.node_population_properties(name)
+        if properties.type == "vasculature":
+            continue
+
+        morphologies_dir = properties.morphologies_dir
+        morphology_format = "h5" if properties.type == "astrocyte" else "swc"
+        alternate_formats = properties.alternate_morphology_formats or {}
+        if "neurolucida-asc" in alternate_formats:
+            morphologies_dir = alternate_formats["neurolucida-asc"]
+            morphology_format = "asc"
+        elif "h5v1" in alternate_formats:
+            morphologies_dir = alternate_formats["h5v1"]
+            morphology_format = "h5"
+
+        circuits[name] = NodePopulationConfig(
+            location=PopulationLocation(properties.elements_path, name),
+            target=PopulationTarget(nodeset_name, name),
+            population_type=properties.type,
+            morphologies_dir=morphologies_dir or None,
+            morphology_format=morphology_format,
+            models_dir=properties.biophysical_neuron_models_dir or None,
+        )
+        logging.debug("Circuit config for node pop '%s': %s", name, circuits[name])
+    return circuits
+
+
+def _load_edge_populations(
+    circuit: libsonata.CircuitConfig, names: list[str], node_names: list[str]
+) -> Generator[EdgePopulationConfig, None, None]:
+    """Normalize every edge population of a supported type."""
+    connection_types = {
+        "chemical": ConnectionTypes.Synaptic,
+        "electrical": ConnectionTypes.GapJunction,
+        "synapse_astrocyte": ConnectionTypes.NeuroGlial,
+        "endfoot": ConnectionTypes.GlioVascular,
+        "neuromodulatory": ConnectionTypes.NeuroModulation,
+        "point_process": ConnectionTypes.PointProcess,
+        "Exp2Syn_synapse": ConnectionTypes.Exp2Syn,
+    }
+    for name in names:
+        properties = circuit.edge_population_properties(name)
+        connection_type = connection_types.get(properties.type)
+        if connection_type is None:
+            logging.warning("Unhandled synapse type: %s", properties.type)
+            continue
+
+        population = circuit.edge_population(name)
+        source, destination = population.source, population.target
+        if connection_type == ConnectionTypes.NeuroGlial:
+            # Stored as astrocytes -> neurons, but the connections go to the astrocytes
+            source, destination = destination, source
+
+        yield EdgePopulationConfig(
+            location=PopulationLocation(properties.elements_path, name),
+            source=source,
+            destination=destination,
+            connection_type=connection_type,
+            file_source=population.source,
+            file_target=population.target,
+            vasculature_path=(
+                _vasculature_path(circuit, node_names)
+                if connection_type == ConnectionTypes.GlioVascular
+                else None
+            ),
+        )
+
+
+def _vasculature_path(circuit: libsonata.CircuitConfig, node_names: list[str]) -> str | None:
+    all_properties = [circuit.node_population_properties(name) for name in node_names]
+    paths = [p.elements_path for p in all_properties if p.type == "vasculature"]
+    assert len(paths) <= 1
+    return paths[0] if paths else None
 
 
 class LoadBalanceMode(Enum):
@@ -203,7 +379,7 @@ class RuntimeSettings:
 
     save: str | None = None
     restore: str | None = None
-    build_model: bool | str | None = True  # a bool once init() is done
+    build_model: bool = True
     modelbuilding_steps: int = 1
     loadbal_mode: LoadBalanceMode | None = None
     cell_permute: CellPermute = field(default_factory=CellPermute.default)
@@ -216,7 +392,7 @@ class RuntimeSettings:
     cell_requirements: dict[str, set[str]] = field(default_factory=dict)
 
     # Set by SimConfig.initialize_runtime()
-    rng_info: object | None = None
+    rng_info: Any = None  # hoc RNGSettings
     default_neuron_dt: float = 0.025
 
 
@@ -229,15 +405,25 @@ class _SimConfig:
     """
 
     def __init__(self):
-        self.settings: LoadedSimulationConfig | None = None  # None until init()
+        self._settings: LoadedSimulationConfig | None = None  # None until init()
         self.cli_options = CliOptions()
         self.runtime = RuntimeSettings()
 
     @property
+    def is_loaded(self) -> bool:
+        return self._settings is not None
+
+    @property
+    def settings(self) -> LoadedSimulationConfig:
+        if self._settings is None:
+            raise RuntimeError("No simulation config is loaded, call SimConfig.init() first")
+        return self._settings
+
+    @property
     def use_coreneuron(self) -> bool:
         return (
-            self.settings is not None
-            and self.settings.run.simulator == libsonata.SimulationConfig.SimulatorType.CORENEURON
+            self.is_loaded
+            and self.settings.simulator == libsonata.SimulationConfig.SimulatorType.CORENEURON
         )
 
     @property
@@ -259,7 +445,7 @@ class _SimConfig:
             cli_options: A dictionary of CLI options.
         """
         self.cli_options = CliOptions.from_dict(cli_options)
-        self.settings = load_simulation_config(sim_config)
+        self._settings = load_simulation_config(sim_config)
 
         logging.info("Initializing Simulation Configuration and Validation")
         log_verbose("CLI Options: %s", cli_options)
@@ -276,7 +462,7 @@ class _SimConfig:
         # Apply simulator override before validation and runtime initialization.
         if self.cli_options.simulator:
             try:
-                self.settings.run.simulator = SIMULATOR_MAP[self.cli_options.simulator]
+                self.settings.simulator = SIMULATOR_MAP[self.cli_options.simulator]
             except KeyError as err:
                 raise ValueError(
                     (
@@ -340,43 +526,35 @@ class _SimConfig:
 
     def coreneuron_datadir_restore_path(self):
         """Default to output_root if none is provided"""
+        assert self.runtime.restore, "Not restoring"
         return str(Path(self.runtime.restore) / "coreneuron_input")
 
     def populations_offset_restore_path(self):
+        assert self.runtime.restore, "Not restoring"
         return str(Path(self.runtime.restore) / "populations_offset.dat")
 
-    def populations_offset_save_path(self, create=False):
-        """Get polulations_offset path for the save folder.
+    def populations_offset_save_path(self):
+        """Get populations_offset path for the save folder, which is created if needed.
 
         Used internally for a save/restore cycle.
-
-        Optional: create pathing folders if necessary
         """
         ans = Path(self.build_path()) / "populations_offset.dat"
-        if create:
-            ans.parent.mkdir(parents=True, exist_ok=True)
+        ans.parent.mkdir(parents=True, exist_ok=True)
         return str(ans)
 
-    def populations_offset_output_path(self, create=False):
-        """Get polulations_offset path for the output folder.
+    def populations_offset_output_path(self):
+        """Get populations_offset path for the output folder, which is created if needed.
 
         Used for visualization.
-
-        Optional: create pathing folders if necessary
         """
-        ans = Path(self.settings.run.output_root) / "populations_offset.dat"
-        if create:
-            ans.parent.mkdir(parents=True, exist_ok=True)
+        ans = Path(self.settings.output_root) / "populations_offset.dat"
+        ans.parent.mkdir(parents=True, exist_ok=True)
         return str(ans)
 
-    def output_root_path(self, create=False):
-        """Get the output_root path
-
-        Create the folder path if required and needed
-        """
-        outdir = Path(self.settings.run.output_root)
-        if create:
-            outdir.mkdir(parents=True, exist_ok=True)
+    def output_root_path(self):
+        """Get the output_root path, which is created if needed."""
+        outdir = Path(self.settings.output_root)
+        outdir.mkdir(parents=True, exist_ok=True)
         return str(outdir)
 
     def _init_hoc_config_objs(self):
@@ -387,7 +565,7 @@ class _SimConfig:
 
         self.runtime.rng_info = h.RNGSettings()
         rng_info_config = {
-            "BaseSeed": parsed_run.base_seed,
+            "BaseSeed": parsed_run.random_seed,
             "IonChannelSeed": parsed_run.ionchannel_seed,
             "StimulusSeed": parsed_run.stimulus_seed,
             "MinisSeed": parsed_run.minis_seed,
@@ -395,7 +573,7 @@ class _SimConfig:
         }
         self.runtime.rng_info.interpret(rng_info_config, self.use_coreneuron)
 
-        logging.info("User-defined RNG base seed %s", parsed_run.base_seed)
+        logging.info("User-defined RNG base seed %s", parsed_run.random_seed)
 
     def update_connection_blocks(self, alias):
         """Convert source destination to real population names
@@ -464,20 +642,24 @@ def _stimulus_params(config: _SimConfig):
 
 
 def _circuits(config: _SimConfig):
-    POPULATION_TYPE_ENGINE_MAP = {
+    POPULATION_TYPE_ENGINE_MAP: dict[str | None, type[EngineBase]] = {
         "astrocyte": EngineBase.get("NGV"),
         "point_process": EngineBase.get("AllenPoint"),
         "biophysical": EngineBase.get("METype"),
     }
 
     circuits = config.settings.circuits
+    precedence = {}
     for name, circuit_info in circuits.items():
-        circuit_info.engine = POPULATION_TYPE_ENGINE_MAP.get(
+        engine = POPULATION_TYPE_ENGINE_MAP.get(
             circuit_info.population_type, EngineBase.get("METype")
         )
 
-        log_verbose("CIRCUIT %s (%s)", name, circuit_info.engine.__name__)
-        if config.cli_options.keep_axon and circuit_info.engine.__name__ == "METypeEngine":
+        circuit_info.engine = engine
+        precedence[name] = engine.CircuitPrecedence
+
+        log_verbose("CIRCUIT %s (%s)", name, engine.__name__)
+        if config.cli_options.keep_axon and engine.__name__ == "METypeEngine":
             log_verbose("Keeping axons ENABLED")
             circuit_info.detailed_axon = True
 
@@ -486,7 +668,7 @@ def _circuits(config: _SimConfig):
 
     # Sort so that iteration is deterministic
     config.settings.circuits = dict(
-        sorted(circuits.items(), key=lambda x: (x[1].engine.CircuitPrecedence, x[0]))
+        sorted(circuits.items(), key=lambda x: (precedence[x[0]], x[0]))
     )
 
 
@@ -516,7 +698,7 @@ def _global_parameters(config: _SimConfig):
 
 def _validate_simulator(config: _SimConfig):
     user_config = config.cli_options
-    simulator = config.settings.run.simulator
+    simulator = config.settings.simulator
 
     if simulator == libsonata.SimulationConfig.SimulatorType.NEURON and (
         user_config.build_model is False or user_config.simulate_model is False
@@ -560,7 +742,7 @@ def _simulator_globals(config: _SimConfig):
 
 
 def _second_order(config: _SimConfig):
-    second_order = int(config.settings.run.second_order)
+    second_order = int(config.settings.run.integration_method)
     from neuron import h
 
     log_verbose("SecondOrder = %g", second_order)
@@ -569,17 +751,17 @@ def _second_order(config: _SimConfig):
 
 def _output_root(config: _SimConfig):
     """Confirm output_path exists and is usable"""
-    output_path = config.settings.run.output_root
+    output_path = config.settings.output_root
 
     if config.cli_options.output_path not in {None, output_path}:
         output_path = config.cli_options.output_path
     if output_path is None:
         raise ConfigurationError("'OutputRoot' configuration not set")
     if not Path(output_path).is_absolute():
-        output_path = Path(config.settings.base_path) / output_path
+        output_path = str(Path(config.settings.base_path) / output_path)
 
     log_verbose("OutputRoot = %s", output_path)
-    config.settings.run.output_root = str(output_path)
+    config.settings.output_root = output_path
 
 
 def _check_save(config: _SimConfig):
@@ -619,14 +801,14 @@ def _check_restore(config: _SimConfig):
 
 def _check_model_build_mode(config: _SimConfig):
     user_config = config.cli_options
-    config.runtime.build_model = user_config.build_model
+    build_model = user_config.build_model
 
-    if config.runtime.build_model is True:  # just create the data
+    if build_model is True:  # just create the data
+        config.runtime.build_model = True
         return
     if config.use_coreneuron is False:
-        if config.runtime.build_model is False:
+        if build_model is False:
             raise ConfigurationError("Skipping model build is only available with CoreNeuron")
-        # was None
         config.runtime.build_model = True
         return
 
@@ -647,7 +829,7 @@ def _check_model_build_mode(config: _SimConfig):
     except FileNotFoundError:
         core_data_exists = False
 
-    if config.runtime.build_model in {None, "AUTO"}:
+    if build_model == "AUTO":
         # If enable-shm option is given we have to rebuild the model and delete any previous files
         # in /dev/shm or gpfs
         # In any case when we start model building any data in the core_data_location_shm if it
@@ -664,15 +846,16 @@ def _check_model_build_mode(config: _SimConfig):
                 "Neurodamus will proceed to model building.",
                 data_location,
             )
-            config.runtime.build_model = True
+            build_model = True
         else:
             logging.info(
                 "CoreNeuron input data found in %s. Skipping model build", core_data_location
             )
-            config.runtime.build_model = False
+            build_model = False
 
-    if not config.runtime.build_model and not core_data_exists:
+    if not build_model and not core_data_exists:
         raise ConfigurationError("Model build DISABLED but no CoreNeuron data found")
+    config.runtime.build_model = bool(build_model)
 
 
 def _keep_coreneuron_data(config: _SimConfig):
@@ -720,7 +903,7 @@ def _model_building_steps(config: _SimConfig):
 
 
 def _spikes_sort_order(config: _SimConfig):
-    order = config.settings.run.spikes_sort_order
+    order = config.settings.spikes_sort_order
     if order not in {
         libsonata.SimulationConfig.Output.SpikesSortOrder.none,
         libsonata.SimulationConfig.Output.SpikesSortOrder.by_time,
@@ -778,7 +961,19 @@ def _lfp_electrodes_files(config: _SimConfig):
         return
     for rep_conf in config.settings.reports.values():
         if rep_conf.enabled and rep_conf.type == libsonata.SimulationConfig.Report.Type.lfp:
-            LFPFileReader.validate(rep_conf.electrodes_file)
+            open_electrodes_file(rep_conf.electrodes_file)
+
+
+def open_electrodes_file(path: str) -> dict[str, libsonata.ElectrodePopulation]:
+    """Open the populations of an LFP electrodes file, which hold the factors of each node."""
+    try:
+        reader = libsonata.ElectrodeReader(path)
+        populations = {name: reader[name] for name in reader.population_names}
+    except (RuntimeError, libsonata.SonataError) as e:
+        raise ConfigurationError(f"Cannot read the LFP electrodes file '{path}': {e}") from e
+    if not populations:
+        raise ConfigurationError(f"The LFP electrodes file '{path}' has no valid population")
+    return populations
 
 
 def _coreneuron_report_file_names(config: _SimConfig):
@@ -791,7 +986,7 @@ def _coreneuron_report_file_names(config: _SimConfig):
 
     if not config.use_coreneuron or config.cli_options.disable_reports:
         return
-    written_by = {}
+    written_by: dict[str, str] = {}
     for name, rep_conf in config.settings.reports.items():
         if not rep_conf.enabled:
             continue
@@ -868,7 +1063,7 @@ class _ConnCtx:
     override chains.
     """
 
-    conf: dict[str, str]
+    conf: ConnectionOverride
     override: "_ConnCtx | None" = None
     full_override: bool | None = None
     visited: bool = False
@@ -957,7 +1152,7 @@ def _display_override_chains(
     for conn_ctx in reversed(processed_conn_blocks):
         if conn_ctx.override and not conn_ctx.visited:
             logging.warning("Connection %s takes part in overriding chain:", conn_ctx.conf.name)
-            current = conn_ctx
+            current: _ConnCtx | None = conn_ctx
             while current:
                 logging.info(
                     " -> %-6s %-60.60s Weight: %-8s SpontMinis: %-8s SynConfigure: %s",

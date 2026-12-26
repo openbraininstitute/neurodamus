@@ -24,7 +24,8 @@ def edges_to_load(
             recurrent synapses, 2 to load none.
     """
     rank = {name: i for i, name in enumerate(node_populations)}
-    recurrent, others = [], []
+    recurrent: list[EdgePopulationConfig] = []
+    others: list[EdgePopulationConfig] = []
     for edge in edges:
         is_recurrent = edge.is_recurrent_synaptic
         if restrict_connectivity >= (2 if is_recurrent else 1):

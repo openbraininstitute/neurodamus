@@ -28,8 +28,7 @@ import numpy as np
 
 from .core import NeuronWrapper as Nd, random
 from .core.configuration import ConfigurationError, SimConfig
-from .core.stimuli import ConductanceSource, CurrentSource, ElectrodeSource
-from .io.sonata_config import EField
+from .core.stimuli import ConductanceSource, CurrentSource, EField, ElectrodeSource
 from .utils.logging import log_verbose
 
 if TYPE_CHECKING:

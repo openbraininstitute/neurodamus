@@ -473,7 +473,7 @@ class ConnectionManagerBase:
         """
         log_msg = f" * Pathway {conn_conf.source:s} -> {conn_conf.destination:s}"
 
-        if conn_conf.delay is not None and conn_conf.delay > 0:
+        if conn_conf.delay > 0:
             if conn_conf.weight is None:
                 return  # Nothing to apply: check_connections_configure warns about it
             log_msg += f":\t[DELAYED] t={conn_conf.delay:g}, weight={conn_conf.weight:g}"

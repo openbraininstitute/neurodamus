@@ -55,7 +55,7 @@ def test_lfp_reports(create_tmp_simulation_config_file):
     assert rep_config.end_time == 2.0
     assert rep_config.dt == 0.1
     assert rep_config.variable_name == ''
-    assert rep_config.file_name == str(Path(SimConfig.settings.run.output_root) / (rep_name + ".h5"))
+    assert rep_config.file_name == str(Path(SimConfig.settings.output_root) / (rep_name + ".h5"))
 
     nd.run()
 

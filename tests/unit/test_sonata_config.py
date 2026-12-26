@@ -8,17 +8,14 @@ import libsonata
 from tests import utils
 from tests.conftest import RINGTEST_DIR
 
-from neurodamus.core.configuration import SimConfig
-from neurodamus.io.sonata_config import SonataConfig
+from neurodamus.core.configuration import SimConfig, load_simulation_config
 from neurodamus.utils.logging import setup_logging
 from neurodamus import Neurodamus
 
 
 def test_parse_base():
     sim_conf = libsonata.SimulationConfig.from_file(str(RINGTEST_DIR / "simulation_config.json"))
-    raw_conf = SonataConfig(sim_conf)
-    assert raw_conf._sim_conf.run.random_seed == 1122
-    assert raw_conf.parsedRun.base_seed == 1122
+    assert load_simulation_config(sim_conf).run.random_seed == 1122
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config", [
@@ -47,9 +44,8 @@ def test_parse_run(create_tmp_simulation_config):
     assert SimConfig.runtime.rng_info.getMinisSeed() == 44
     assert SimConfig.runtime.rng_info.getSynapseSeed() == 45
 
-    assert SimConfig.settings.run.population_name is None
-    assert SimConfig.settings.run.nodeset_name == "Mosaic"
-    assert SimConfig.settings.run.simulator == libsonata.SimulationConfig.SimulatorType.NEURON
+    assert SimConfig.settings.node_set == "Mosaic"
+    assert SimConfig.settings.simulator == libsonata.SimulationConfig.SimulatorType.NEURON
     assert SimConfig.settings.run.tstop == 50.0
     assert SimConfig.settings.run.dt == 0.1
     assert SimConfig.settings.conditions.celsius == 35
@@ -152,12 +148,12 @@ def test_parse_seeds(create_tmp_simulation_config):
 ], indirect=True)
 def test_parse_modifications(create_tmp_simulation_config):
     SimConfig.init(create_tmp_simulation_config, {})
-    assert list(mod.name for mod in SimConfig.settings.modifications) == ["no_SK_E2", "applyTTX"]  # order preserved
+    assert list(mod.name for mod in SimConfig.settings.conditions.modifications()) == ["no_SK_E2", "applyTTX"]  # order preserved
 
-    ttx_mod = SimConfig.settings.modifications[1]
+    ttx_mod = SimConfig.settings.conditions.modifications()[1]
     assert ttx_mod.type == libsonata.SimulationConfig.ModificationBase.ModificationType.ttx
     assert ttx_mod.node_set == "single"
-    configure_all_sections_mod = SimConfig.settings.modifications[0]
+    configure_all_sections_mod = SimConfig.settings.conditions.modifications()[0]
     assert configure_all_sections_mod.type == (
         libsonata.SimulationConfig.ModificationBase.ModificationType.configure_all_sections
     )
@@ -214,8 +210,8 @@ def test_parse_connections(create_tmp_simulation_config):
 ], indirect=True)
 def test_parse_ouput(create_tmp_simulation_config):
     SimConfig.init(create_tmp_simulation_config, {})
-    assert SimConfig.settings.run.spikes_file == f"{create_tmp_simulation_config.base_path}/spikes.h5"
-    assert SimConfig.settings.run.spikes_sort_order == libsonata.SimulationConfig.Output.SpikesSortOrder.by_time
+    assert SimConfig.settings.spikes_file == f"{create_tmp_simulation_config.base_path}/spikes.h5"
+    assert SimConfig.settings.spikes_sort_order == libsonata.SimulationConfig.Output.SpikesSortOrder.by_time
 
 
 @pytest.mark.parametrize("create_tmp_simulation_config", [
@@ -284,7 +280,7 @@ def test_parse_inputs(create_tmp_simulation_config):
 
 
 def test_sonata_config_from_simulation_config_object():
-    """SonataConfig accepts a libsonata.SimulationConfig instance."""
+    """load_simulation_config accepts a libsonata.SimulationConfig instance."""
 
     config_dict = {
         "network": str(RINGTEST_DIR / "circuit_config.json"),
@@ -293,11 +289,11 @@ def test_sonata_config_from_simulation_config_object():
     }
 
     sim_conf = libsonata.SimulationConfig(json.dumps(config_dict), str(RINGTEST_DIR))
-    raw_conf = SonataConfig(sim_conf)
+    loaded = load_simulation_config(sim_conf)
 
-    assert raw_conf.parsedRun.base_seed == 1
-    assert raw_conf.parsedRun.dt == 0.025
-    assert raw_conf.parsedRun.tstop == 10
+    assert loaded.run.random_seed == 1
+    assert loaded.run.dt == 0.025
+    assert loaded.run.tstop == 10
 
 
 def test_neurodamus_accepts_simulation_config_object():
@@ -328,5 +324,5 @@ def test_parsed_reports_are_sorted():
         "run": {"tstop": 1, "dt": 0.1, "random_seed": 1},
         "reports": {name: report for name in names},
     }
-    raw_conf = SonataConfig(libsonata.SimulationConfig(json.dumps(contents), str(RINGTEST_DIR)))
-    assert list(raw_conf.parsedReports) == sorted(names)
+    sim_conf = libsonata.SimulationConfig(json.dumps(contents), str(RINGTEST_DIR))
+    assert list(load_simulation_config(sim_conf).reports) == sorted(names)

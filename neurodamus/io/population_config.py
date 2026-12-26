@@ -2,6 +2,10 @@
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from neurodamus.core import EngineBase
 
 
 class ConnectionTypes(StrEnum):
@@ -62,7 +66,7 @@ class NodePopulationConfig:
     morphology_format: str | None = None
     models_dir: str | None = None
     detailed_axon: bool = False
-    engine: type | None = None
+    engine: "type[EngineBase] | None" = None
 
     @property
     def name(self):

@@ -7,8 +7,7 @@ import numpy.testing as npt
 import pytest
 
 from neurodamus.core import NeuronWrapper as Nd
-from neurodamus.core.configuration import GlobalConfig, LogLevel, SimConfig
-from neurodamus.io.sonata_config import ConnectionOverride
+from neurodamus.core.configuration import ConnectionOverride, GlobalConfig, LogLevel, SimConfig
 from neurodamus.io.synapse_reader import SynapseParameters
 from neurodamus.node import Node
 from neurodamus.utils.logging import log_verbose
@@ -54,7 +53,7 @@ def test_synapses_params():
 
     # init
     for syn_manager in n._circuits.all_synapse_managers():
-        syn_manager.finalize(SimConfig.settings.run.base_seed)
+        syn_manager.finalize(SimConfig.settings.run.random_seed)
     n.sim_init()
 
     # 1) get synapse parameters from libsonata

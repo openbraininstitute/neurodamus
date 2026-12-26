@@ -13,12 +13,12 @@ import numpy as np
 class StrEnumBase(IntEnum):
     __mapping__: list[tuple[str, int]] = []
     # default for when there is value. Leaving None throws an error
-    __default__ = None
+    __default__: int | None = None
     # default when the string is not found in the mapping
-    __invalid__ = None
+    __invalid__: int | None = None
 
     @classmethod
-    def from_string(cls, s: str):
+    def from_string(cls, s: str | None):
         if not s:
             return cls(cls.__default__)
         mapping = dict(cls.__mapping__)

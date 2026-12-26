@@ -214,7 +214,7 @@ class CircuitManager:
         in a restore scenario.
         """
         # populations_offset is necessary in output_path
-        output_path = SimConfig.populations_offset_output_path(create=True)
+        output_path = SimConfig.populations_offset_output_path()
 
         with open(output_path, "w", encoding="utf-8") as f:
             f.writelines(
@@ -228,7 +228,7 @@ class CircuitManager:
 
         # Add a file in save_path too if required
         if SimConfig.runtime.save:
-            save_path = SimConfig.populations_offset_save_path(create=True)
+            save_path = SimConfig.populations_offset_save_path()
             shutil.copy(output_path, save_path)
 
     def get_population_offsets(self):
@@ -365,9 +365,8 @@ class Node:
             # finitialized
             CoreConfig.instantiate_artificial_cell()
 
-        run_conf = SimConfig.settings.run
-        self._target_manager = TargetManager(run_conf)
-        self._target_spec = TargetSpec(run_conf.nodeset_name, run_conf.population_name)
+        self._target_manager = TargetManager(SimConfig.settings)
+        self._target_spec = TargetSpec(SimConfig.settings.node_set, None)
         if SimConfig.use_neuron or SimConfig.runtime.coreneuron_direct_mode:
             self._sonatareport_helper = Nd.SonataReportHelper(Nd.dt, True)  # ruff: ignore[boolean-positional-value-in-call]
         self._dump_cell_state_gids = get_debug_cell_gids(options)
@@ -592,7 +591,7 @@ class Node:
 
         for name, circuit in SimConfig.settings.circuits.items():
             log_stage("Circuit %s", name)
-            if config.restrict_node_populations and name not in config.restrict_node_populations:
+            if name not in config.restrict_node_populations:
                 logging.warning("Skipped node population (restrict_node_populations)")
                 continue
             self._circuits.new_node_manager(
@@ -812,7 +811,7 @@ class Node:
         log_stage("Enabling modifications...")
 
         mod_manager = ModificationManager(self._target_manager)
-        for mod_info in SimConfig.settings.modifications:
+        for mod_info in SimConfig.settings.conditions.modifications():
             mod_manager.interpret(mod_info)
 
     def write_and_get_population_offsets(self) -> tuple[dict, dict, dict]:
@@ -877,7 +876,7 @@ class Node:
             rep_params = create_report_parameters(
                 sim_end=SimConfig.settings.run.tstop,
                 nd_t=Nd.t,
-                output_root=SimConfig.settings.run.output_root,
+                output_root=SimConfig.settings.output_root,
                 rep_name=rep_name,
                 rep_conf=rep_conf,
                 target=target,
@@ -979,7 +978,7 @@ class Node:
     def _finalize_corenrn_reports(core_report_config, pop_offsets_alias):
         core_report_config.gather_compartment_set_points()
         core_report_config.set_pop_offsets(pop_offsets_alias[0])
-        core_report_config.set_spike_filename(SimConfig.settings.run.spikes_file)
+        core_report_config.set_spike_filename(SimConfig.settings.spikes_file)
         core_report_config.dump(CoreConfig.report_config_file_save)
 
     def _finalize_nrn_reports(self):
@@ -1266,7 +1265,7 @@ class Node:
             )
 
         core_simulation_config = CoreSimulationConfig(
-            outpath=SimConfig.settings.run.output_root,
+            outpath=SimConfig.settings.output_root,
             datpath=CoreConfig.datadir,
             tstop=Nd.tstop,
             dt=Nd.dt,
@@ -1331,7 +1330,7 @@ class Node:
         report.conf holds report names with whitespace replaced (see coreneuron_report_name),
         and CoreNEURON names each report's file after that.
         """
-        output_root = Path(SimConfig.settings.run.output_root)
+        output_root = Path(SimConfig.settings.output_root)
         for rep_conf in SimConfig.settings.reports.values():
             if not rep_conf.enabled:
                 continue
@@ -1466,10 +1465,10 @@ class Node:
 
     def sonata_spikes(self):
         """Write the spike events that occured on each node into a single output SONATA file."""
-        output_root = SimConfig.output_root_path(create=True)
+        output_root = SimConfig.output_root_path()
         if hasattr(self._sonatareport_helper, "create_spikefile"):
             # Write spike report for multiple populations if exist
-            spike_path = SimConfig.settings.run.spikes_file
+            spike_path = SimConfig.settings.spikes_file
 
             # Get only the spike file name
             file_name = spike_path.split("/")[-1] if spike_path is not None else "out.h5"
@@ -1563,10 +1562,10 @@ class Node:
     @run_only_rank0
     def move_dumpcellstates_to_output_root():
         """Check for .corenrn or .nrn files in the current directory
-        and move them to SimConfig.output_root_path(create=True).
+        and move them to SimConfig.output_root_path().
         """
         current_dir = Path.cwd()
-        output_root = Path(SimConfig.output_root_path(create=True))
+        output_root = Path(SimConfig.output_root_path())
 
         # Iterate through files in the current directory
         for file in current_dir.iterdir():
@@ -1663,7 +1662,7 @@ class Neurodamus(Node):
             return
 
         log_stage("Creating connections in the simulator")
-        base_seed = SimConfig.settings.run.base_seed  # base seed for synapse RNG
+        base_seed = SimConfig.settings.run.random_seed  # base seed for synapse RNG
         for syn_manager in self._circuits.all_synapse_managers():
             syn_manager.finalize(base_seed)
         print_mem_usage()

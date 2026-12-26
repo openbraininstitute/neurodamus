@@ -57,7 +57,7 @@ def test_input_resistance():
 
     # manually finalize synapse managers (otherwise netcons are not created)
     for syn_manager in n._circuits.all_synapse_managers():
-        syn_manager.finalize(SimConfig.settings.run.base_seed)
+        syn_manager.finalize(SimConfig.settings.run.random_seed)
     n.sim_init()
     n.solve()
 
@@ -96,7 +96,7 @@ def test_input_resistance_2():
     n.enable_stimulus()
     # manually finalize synapse managers (otherwise netcons are not created)
     for syn_manager in n._circuits.all_synapse_managers():
-        syn_manager.finalize(SimConfig.settings.run.base_seed)
+        syn_manager.finalize(SimConfig.settings.run.random_seed)
     n.sim_init()
     n.solve()
 

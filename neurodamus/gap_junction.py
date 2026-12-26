@@ -136,7 +136,7 @@ class GapJunctionManager(ConnectionManagerBase):
                 gid: hoc_vec.as_numpy()
                 for gid, hoc_vec in self.seclamp_current_per_gid_recorder.items()
             }
-            output_dir = Path(SimConfig.settings.run.output_root) / "gap_junction_seclamps"
+            output_dir = Path(SimConfig.settings.output_root) / "gap_junction_seclamps"
             output_dir.mkdir(parents=True, exist_ok=True)
             with open(output_dir / f"data_for_host_{MPI.rank}.p", "wb") as f:
                 pickle.dump(vals, f)

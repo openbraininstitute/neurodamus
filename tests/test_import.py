@@ -23,9 +23,7 @@ import neurodamus.gap_junction
 import neurodamus.gap_junction_user_corrections
 import neurodamus.io.__init__
 import neurodamus.io.cell_readers
-import neurodamus.io.sonata_config
 import neurodamus.io.synapse_reader
-import neurodamus.io.lfp_reader
 import neurodamus.metype
 import neurodamus.modification_manager
 import neurodamus.morphio_wrapper
