@@ -75,7 +75,7 @@ jobs:
           /bin/bash -c 'source /opt/obi/env-neocortex.sh &&
                         uv pip install "pytest<9.2" pytest-forked pandas &&
                         cd /tmp/neurodamus &&
-                        pytest -s -x --forked --durations=5 --durations-min=15 tests/integration-e2e &&
+                        pytest -s -x --forked --durations=5 --durations-min=15 tests/integration_e2e &&
                         pytest -s -x --forked --durations=5 --durations-min=15 tests/scientific'
 
       - name: Push docker image
