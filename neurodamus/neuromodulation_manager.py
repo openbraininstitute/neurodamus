@@ -4,7 +4,7 @@ from itertools import chain
 from .connection import Connection, NetConType, ReplayMode
 from .connection_manager import SynapseRuleManager
 from .core.configuration import GlobalConfig
-from .io.sonata_config import ConnectionTypes
+from .io.population_config import ConnectionTypes
 from .io.synapse_reader import SonataReader, SynapseParameters
 from .utils.logging import log_all
 
