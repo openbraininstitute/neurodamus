@@ -40,7 +40,7 @@ def check_cell(cell):
 ], indirect=True)
 def test_dump_RingB_2cells(create_tmp_simulation_config_file):
     n = neurodamus.Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
-    location = SimConfig.sonata_circuits["RingB"].inner_edge.location
+    location = n.circuits.get_edge_managers("RingB", "RingB")[0].circuit_conf.location
     edge_storage = EdgeStorage(location.file)
     edges = edge_storage.open_population(location.population)
     src_gids = [0, 1]
@@ -101,12 +101,7 @@ def test_dump_RingA_RingB(create_tmp_simulation_config_file):
         cell = n._pc.gid2cell(tgid)
         check_cell(cell)
 
-        if s_pop == t_pop:
-            edge_manager = n.circuits.get_edge_managers(t_pop, t_pop)[0]
-            location = edge_manager.circuit_conf.inner_edge.location
-        else:
-            edge_manager = n.circuits.get_edge_managers(s_pop, t_pop)[0]
-            location = edge_manager.circuit_conf.location
+        location = n.circuits.get_edge_managers(s_pop, t_pop)[0].circuit_conf.location
         edge_storage = EdgeStorage(location.file)
         edges = edge_storage.open_population(location.population)
         selection = edges.afferent_edges(t_rawgid)

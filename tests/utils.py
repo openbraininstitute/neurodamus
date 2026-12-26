@@ -121,10 +121,7 @@ def get_edge_data(nd, src_pop: str, src_rawgid: int, tgt_pop: str, tgt_rawgid: i
     src_pop_offset = nd.circuits.get_node_manager(src_pop).local_nodes.offset
     src_gid = src_rawgid + src_pop_offset
 
-    if src_pop == tgt_pop:
-        location = nd.circuits.get_edge_managers(tgt_pop, tgt_pop)[0].circuit_conf.inner_edge.location
-    else:
-        location = nd.circuits.get_edge_managers(src_pop, tgt_pop)[0].circuit_conf.location
+    location = nd.circuits.get_edge_managers(src_pop, tgt_pop)[0].circuit_conf.location
     edge_storage = EdgeStorage(location.file)
     edges = edge_storage.open_population(location.population)
     selection = edges.afferent_edges(tgt_rawgid)

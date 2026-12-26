@@ -10,7 +10,6 @@ from tests import utils
 
 from neurodamus import Neurodamus
 from neurodamus.core import NeuronWrapper as Nd
-from neurodamus.core.configuration import SimConfig
 
 SIM_DIR = Path(__file__).parent.parent.absolute() / "simulations" / "ringtest"
 REF_DIR = SIM_DIR / "reference"
@@ -20,7 +19,7 @@ CONFIG_FILE = str(SIM_DIR / "simulation_config.json")
 def get_edges_data(create_tmp_simulation_config_file):
     """ Convenience function to extract some basic info about the circuit """
     n = Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
-    location = SimConfig.sonata_circuits["RingB"].inner_edge.location
+    location = n.circuits.get_edge_managers("RingB", "RingB")[0].circuit_conf.location
     edge_storage = libsonata.EdgeStorage(location.file)
     edges = edge_storage.open_population(location.population)
     sgid, tgid = 0, 1
