@@ -140,8 +140,8 @@ def test_load_targets_accepts_any_file_extension(tmp_path):
     shutil.copy(RINGTEST_DIR / "nodes_A.h5", nodes_file)
     manager = TargetManager(
         SimpleNamespace(
-            config_node_sets_file=None,
-            target_file=str(RINGTEST_DIR / "nodesets.json"),
+            circuit_node_sets_file=None,
+            node_sets_file=str(RINGTEST_DIR / "nodesets.json"),
             compartment_sets_file=None,
         )
     )

@@ -80,6 +80,20 @@ source = [
 show_missing = true
 precision = 0
 
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.src]
+include = [
+    "neurodamus/core/configuration.py",
+    "neurodamus/core/connectivity.py",
+    "neurodamus/io/population_config.py",
+]
+
+[tool.ty.analysis]
+# Not installed in the lint environment, and without type information
+allowed-unresolved-imports = ["libsonata", "neuron"]
+
 [tool.ruff]
 line-length = 100
 

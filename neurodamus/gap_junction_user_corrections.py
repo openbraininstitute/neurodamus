@@ -59,7 +59,7 @@ def load_user_modifications(gj_manager):  # ruff: ignore[complex-structure]
     the simulation config file.
     """
     node_manager = gj_manager.cell_manager
-    settings = SimConfig.beta_features
+    settings = SimConfig.settings.beta_features
     gjc = settings.get("gjc")
 
     # deterministic_StochKv

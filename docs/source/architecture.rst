@@ -90,9 +90,6 @@ state by digging the hierarchy.
 managers since they are now handled by the Circuits class.*
 
 *Technical note:* These properties are read-only objects for internal attributes whose names are prefixed with "_".
-Besides them, many other internal attributes exist, but at least one is worth being mentioned:
-
-- `self._sonata_circuits`: The SONATA circuits used by the Node class each represents a node population.
 
 Cells
 -----

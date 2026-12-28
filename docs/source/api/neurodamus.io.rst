@@ -10,5 +10,4 @@ Sub-Modules
 .. autosummary::
 
    cell_readers
-   sonata_config
    synapse_reader

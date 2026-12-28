@@ -2,8 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from neurodamus.core.configuration import GlobalConfig, LogLevel, SimConfig
-from neurodamus.io.sonata_config import ConnectionOverride
+from neurodamus.core.configuration import ConnectionOverride, GlobalConfig, LogLevel, SimConfig
 from neurodamus.node import Node
 from neurodamus.core import NeuronWrapper as Nd
 
@@ -30,13 +29,13 @@ def test_eager_caching():
         weight=1.0,
         modoverride="GluSynapse",
     )
-    SimConfig.connections.append(CONN_plast)
+    SimConfig.settings.connections.append(CONN_plast)
     # init_I_E
     CONN_i2e = ConnectionOverride(
         name="init_I_E", source="pre_L5_BC", destination="post_L5_PC", weight=1.0
     )
-    SimConfig.connections.append(CONN_i2e)
-    assert len(SimConfig.connections) == 2
+    SimConfig.settings.connections.append(CONN_i2e)
+    assert len(SimConfig.settings.connections) == 2
 
     # setup sim
     n.load_targets()
@@ -44,7 +43,7 @@ def test_eager_caching():
     n.create_synapses()
     # manually finalize synapse managers (otherwise netcons are not created)
     for syn_manager in n._circuits.all_synapse_managers():
-        syn_manager.finalize(n._run_conf.base_seed)
+        syn_manager.finalize(SimConfig.settings.run.random_seed)
     n.sim_init()  # not really necessary
 
     # here we get the HOC object for the post cell

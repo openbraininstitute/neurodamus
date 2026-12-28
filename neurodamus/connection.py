@@ -462,7 +462,7 @@ class Connection(ConnectionBase):
         self.netcon_set_type(nc, syn_obj, NetConType.NC_PRESYN)
         nc.delay = self.syndelay_override or syn_params.delay
         nc.weight[0] = syn_params.weight * self.weight_factor
-        nc.threshold = SimConfig.spike_threshold
+        nc.threshold = SimConfig.settings.run.spike_threshold
         self._netcons.append(nc)
         return nc
 

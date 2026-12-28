@@ -255,7 +255,9 @@ class ConnectionManagerBase:
     def _open_synapse_file(self, synapse_file, pop_name):
         logging.debug("Opening Synapse file %s, population: %s", synapse_file, pop_name)
         return self.SynapseReader(
-            synapse_file, pop_name, extracellular_calcium=SimConfig.extracellular_calcium
+            synapse_file,
+            pop_name,
+            extracellular_calcium=SimConfig.settings.conditions.extracellular_calcium,
         )
 
     def _init_conn_population(self):
@@ -384,7 +386,7 @@ class ConnectionManagerBase:
 
         matching_conns = [
             conn
-            for conn in SimConfig.connections
+            for conn in SimConfig.settings.connections
             if self._target_manager.pathways_overlap(conn, this_pathway)
         ]
         disconnects = [
@@ -471,7 +473,7 @@ class ConnectionManagerBase:
         """
         log_msg = f" * Pathway {conn_conf.source:s} -> {conn_conf.destination:s}"
 
-        if conn_conf.delay is not None and conn_conf.delay > 0:
+        if conn_conf.delay > 0:
             if conn_conf.weight is None:
                 return  # Nothing to apply: check_connections_configure warns about it
             log_msg += f":\t[DELAYED] t={conn_conf.delay:g}, weight={conn_conf.weight:g}"
@@ -582,7 +584,7 @@ class ConnectionManagerBase:
             syns_params = syns_params[syns_params["synType"] != syn_type_restrict]
         if len(syns_params) == 0:
             return
-        if SimConfig.crash_test_mode:
+        if SimConfig.cli_options.crash_test:
             cur_conn.add_single(self._cell_manager, syns_params[0], base_id)
         else:
             cur_conn.add_synapses(self._target_manager, syns_params, base_id)

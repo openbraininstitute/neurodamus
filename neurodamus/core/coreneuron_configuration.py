@@ -1,11 +1,11 @@
+import logging
 from pathlib import Path
 
 import libsonata
 import numpy as np
 
 from . import NeuronWrapper as Nd
-from .configuration import SimConfig
-from neurodamus.io.lfp_reader import LFPFileReader
+from .configuration import SimConfig, open_electrodes_file
 from neurodamus.metype import BaseCell
 
 
@@ -53,7 +53,23 @@ class CompartmentMapping:
         return num_segments
 
     @staticmethod
-    def _interleave_lfp_factors(readers, gid, pop_info):
+    def _get_lfp_factors(
+        populations: dict[str, libsonata.ElectrodePopulation], gid: int, pop_info: tuple[str, int]
+    ) -> np.ndarray | None:
+        """The factors of a cell: (n_compartments, n_electrodes), None if the file has none."""
+        population_name, offset = pop_info
+        node_id = gid - offset
+        if node_id >= 0 and (population := populations.get(population_name)):
+            factors = population.get(libsonata.Selection([node_id])).data
+            if factors.size:
+                return factors
+        logging.warning(
+            "Node id %d of population %s not found in the electrodes file", node_id, population_name
+        )
+        return None
+
+    @classmethod
+    def _interleave_lfp_factors(cls, electrode_files, gid, pop_info):
         """Build interleaved LFP factors and electrode offsets for a gid.
 
         Each report provides a (n_compartments, n_electrodes) scaling matrix.
@@ -79,8 +95,8 @@ class CompartmentMapping:
         matrices = []
         cumulative = 0
 
-        for reader in readers:
-            matrix = reader.get_scaling_matrix(gid, pop_info)
+        for populations in electrode_files:
+            matrix = cls._get_lfp_factors(populations, gid, pop_info)
             n_elec = matrix.shape[1] if matrix is not None else 0
             cumulative += n_elec
             electrode_offsets.append(cumulative)
@@ -113,12 +129,12 @@ class CompartmentMapping:
         """
         gidvec = self.cell_distributor.getGidListForProcessor()
 
-        # Open LFP electrode readers from reports (validates structure upfront). CoreNEURON numbers
-        # the LFP reports in the order report.conf lists them, which holds the enabled reports in
-        # the order of SimConfig.reports, so the readers have to follow the same reports.
-        readers = [
-            LFPFileReader(rep_conf.electrodes_file)
-            for rep_conf in SimConfig.reports.values()
+        # CoreNEURON numbers the LFP reports in the order report.conf lists them, which holds the
+        # enabled reports in the order of SimConfig.settings.reports, so the electrode files have
+        # to follow the same reports.
+        electrode_files = [
+            open_electrodes_file(rep_conf.electrodes_file)
+            for rep_conf in SimConfig.settings.reports.values()
             if rep_conf.type == libsonata.SimulationConfig.Report.Type.lfp and rep_conf.enabled
         ]
 
@@ -126,7 +142,7 @@ class CompartmentMapping:
             cell = self.cell_distributor.get_cell(gid)
             pop_info = self.cell_distributor.getPopulationInfo(gid)
             all_lfp_factors, electrode_offsets = self._interleave_lfp_factors(
-                readers, gid, pop_info
+                electrode_files, gid, pop_info
             )
 
             offsets_vec = Nd.Vector(electrode_offsets)
@@ -152,18 +168,17 @@ class _CoreNEURONConfig:
     Note: this creates the `CoreConfig` singleton
     """
 
-    default_cell_permute = 0
     artificial_cell_object = None
 
     @property
     def sim_config_file(self) -> str:
         """`sim.conf` path to be saved."""
-        return str(Path(self.build_path) / "sim.conf")
+        return str(Path(SimConfig.build_path()) / "sim.conf")
 
     @property
     def report_config_file_save(self) -> str:
         """`report.conf` file path to be saved."""
-        return str(Path(self.build_path) / "report.conf")
+        return str(Path(SimConfig.build_path()) / "report.conf")
 
     @property
     def report_config_file_restore(self) -> str:
@@ -172,27 +187,12 @@ class _CoreNEURONConfig:
         We need this file and path for restoring because we cannot recreate it
         from scratch. Only usable when restore exists and is a dir
         """
-        return str(Path(SimConfig.restore) / "report.conf")
-
-    @property
-    def output_root(self):
-        """Output root from SimConfig."""
-        return SimConfig.output_root
+        return str(Path(SimConfig.runtime.restore) / "report.conf")
 
     @property
     def datadir(self):
         """`datadir` from SimConfig if not set explicitly."""
         return SimConfig.coreneuron_datadir_path()
-
-    @property
-    def build_path(self):
-        """Save root folder"""
-        return SimConfig.build_path()
-
-    @property
-    def restore_path(self):
-        """Restore root folder"""
-        return SimConfig.restore
 
     # Instantiates the artificial cell object for CoreNEURON
     # This needs to happen only when CoreNEURON simulation is enabled
@@ -210,10 +210,10 @@ class _CoreNEURONConfig:
         coreneuron.sim_config = f"{self.sim_config_file}"
         # set build_path only if the user explicitly asked with --save
         # in this way we do not create 1_2.dat and time.dat if not needed
-        if SimConfig.save:
-            coreneuron.save_path = self.build_path
-        if SimConfig.restore:
-            coreneuron.restore_path = self.restore_path
+        if SimConfig.runtime.save:
+            coreneuron.save_path = SimConfig.build_path()
+        if SimConfig.runtime.restore:
+            coreneuron.restore_path = SimConfig.runtime.restore
 
         # Model is already written to disk by calling pc.nrncore_write()
         coreneuron.skip_write_model_to_disk = True

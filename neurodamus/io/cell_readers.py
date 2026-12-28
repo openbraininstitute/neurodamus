@@ -117,7 +117,7 @@ def load_sonata(  # ruff: ignore[complex-structure, too-many-statements]
         return gidvec, meinfos, total_cells
 
     def load_nodes_base_info():
-        if SimConfig.dry_run or load_mode == "load_nodes_metype":
+        if SimConfig.cli_options.dry_run or load_mode == "load_nodes_metype":
             return load_base_info_dry_run()
 
         meinfos = METypeManager()
@@ -206,7 +206,7 @@ def load_sonata(  # ruff: ignore[complex-structure, too-many-statements]
     # All good. Lets start reading!
     gidvec, meinfos, fullsize = load_nodes_base_info()
 
-    if SimConfig.dry_run:
+    if SimConfig.cli_options.dry_run:
         # TODO this is not tested!
         load_nodes = np.fromiter(meinfos.keys(), dtype="uint32")
         node_sel = libsonata.Selection(load_nodes)

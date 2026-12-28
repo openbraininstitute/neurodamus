@@ -76,7 +76,6 @@ neurodamus.utils.pyutils
    .. rubric:: Classes
 
    .. autosummary::
-      ConfigT
       ConsoleColors
       WeakList
       dict_filter_map

@@ -14,6 +14,7 @@ from tests.utils import (
 )
 
 from neurodamus import Neurodamus
+from neurodamus.core.configuration import SimConfig
 from neurodamus.core.stimuli import ElectrodeSource
 from neurodamus.stimulus_manager import SpatiallyUniformEField
 from neurodamus.core import NeuronWrapper as Nd
@@ -476,14 +477,13 @@ def test_neuron_report_with_efields(create_tmp_simulation_config_file, ref_peak)
     n.run()
 
     # Write ASCII reports
-    write_ascii_reports(ascii_recorders, n._run_conf.output_root)
+    write_ascii_reports(ascii_recorders, SimConfig.settings.output_root)
 
     # Read ASCII reports
-    report = Path(n._run_conf.output_root) / ("compartment_v.txt")
+    report = Path(SimConfig.settings.output_root) / ("compartment_v.txt")
     assert report.exists()
     data = read_ascii_report(report)
     cell0_voltage_vec = [vec[3] for vec in data if vec[0] == 0]
     assert len(cell0_voltage_vec) == 21 * 23  # 21 time steps * 23 compartments
     peaks_pos = find_peaks(cell0_voltage_vec, prominence=1)[0]
     npt.assert_allclose(peaks_pos, ref_peak)
-    n.clear_model()  # clear up the reporting vector, required for the next run.

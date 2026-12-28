@@ -1,8 +1,6 @@
 import json
-import os
 import subprocess
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 import libsonata
 import numpy as np
@@ -61,16 +59,11 @@ def sonata_config_files(sonata_config, input_type, tmp_path):
             }
         }
 
-        with NamedTemporaryFile(
-            "w", encoding="utf-8", suffix=".json", dir=tmp_path, delete=False
-        ) as config_file:
-            json.dump(config_copy, config_file)
-            config_files.append(config_file.name)
+        config_file = tmp_path / f"physical_electrode_{represents_physical_electrode}.json"
+        config_file.write_text(json.dumps(config_copy), encoding="utf-8")
+        config_files.append(str(config_file))
 
-    yield tuple(config_files)
-
-    for config_file in config_files:
-        os.unlink(config_file)
+    return config_files
 
 
 def _read_sonata_soma_report(report_name):

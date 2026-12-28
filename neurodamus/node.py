@@ -50,7 +50,8 @@ from .core.configuration import (
     Feature,
     GlobalConfig,
     SimConfig,
-    _SimConfig,
+    check_cell_requirements,
+    check_connections_configure,
     get_debug_cell_gids,
 )
 from .core.connectivity import edges_to_load
@@ -61,7 +62,6 @@ from .core.coreneuron_configuration import (
 from .core.nodeset import PopulationNodes
 from .gap_junction import GapJunctionManager
 from .io.population_config import ConnectionTypes, EdgePopulationConfig, NodePopulationConfig
-from .io.sonata_config import RunConfig
 from .modification_manager import ModificationManager
 from .neuromodulation_manager import NeuroModulationManager
 from .replay import MissingSpikesPopulationError, SpikeManager
@@ -136,15 +136,15 @@ class CircuitManager:
         return virtual_cell_manager
 
     @staticmethod
-    def new_node_manager_bare(circuit: NodePopulationConfig, target_manager, run_conf, **kwargs):
+    def new_node_manager_bare(circuit: NodePopulationConfig, target_manager, **kwargs):
         engine = circuit.engine or METypeEngine
         CellManagerCls = engine.CellManagerCls or CellDistributor
-        return CellManagerCls(circuit, target_manager, run_conf, **kwargs)
+        return CellManagerCls(circuit, target_manager, **kwargs)
 
-    def new_node_manager(self, circuit, target_manager, run_conf, *, load_balancer=None, **kwargs):
+    def new_node_manager(self, circuit, target_manager, *, load_balancer=None, **kwargs):
         if circuit.population_type == "virtual":
             return self._new_virtual_node_manager(circuit)
-        cell_manager = self.new_node_manager_bare(circuit, target_manager, run_conf, **kwargs)
+        cell_manager = self.new_node_manager_bare(circuit, target_manager, **kwargs)
         cell_manager.load_nodes(load_balancer, **kwargs)
         self.register_node_manager(cell_manager)
         return cell_manager
@@ -214,7 +214,7 @@ class CircuitManager:
         in a restore scenario.
         """
         # populations_offset is necessary in output_path
-        output_path = SimConfig.populations_offset_output_path(create=True)
+        output_path = SimConfig.populations_offset_output_path()
 
         with open(output_path, "w", encoding="utf-8") as f:
             f.writelines(
@@ -227,8 +227,8 @@ class CircuitManager:
             )
 
         # Add a file in save_path too if required
-        if SimConfig.save:
-            save_path = SimConfig.populations_offset_save_path(create=True)
+        if SimConfig.runtime.save:
+            save_path = SimConfig.populations_offset_save_path()
             shutil.copy(output_path, save_path)
 
     def get_population_offsets(self):
@@ -322,11 +322,7 @@ class Node:
     Technical note:
 
     - The properties exposed by Node are read-only, with most internal
-      attributes being prefixed with an underscore (`_`). Notable internal
-      attributes include:
-
-      `self._sonata_circuits`: The SONATA circuits used by the Node
-      each represents a node population.
+      attributes being prefixed with an underscore (`_`).
 
     These details make the Node class versatile and powerful for advanced users
     who need more granular control over the simulation process.
@@ -348,15 +344,12 @@ class Node:
         options = options or {}
 
         sim_config_obj, config_file = self._get_simulation_config(config_path_or_obj)
-        Nd.init(
-            log_filename=sim_config_obj.output.log_file,
-            log_use_color=options.pop("use_color", True),
-        )
+        Nd.init_logging(sim_config_obj.output.log_file, use_color=options.pop("use_color", True))
 
         # This is global initialization, happening once, regardless of number of
         # cycles
         log_stage("Setting up Neurodamus configuration")
-        SimConfig.init(sim_config_obj, options)
+        SimConfig.init(sim_config_obj, options)  # fails before loading mechanisms, if invalid
         SimConfig.initialize_runtime()
 
         self._config_file = config_file
@@ -372,16 +365,16 @@ class Node:
             # finitialized
             CoreConfig.instantiate_artificial_cell()
 
-        self._run_conf = SimConfig.run_conf
-        self._target_manager = TargetManager(self._run_conf)
-        self._target_spec = TargetSpec(self._run_conf.nodeset_name, self._run_conf.population_name)
-        if SimConfig.use_neuron or SimConfig.coreneuron_direct_mode:
+        self._target_manager = TargetManager(SimConfig.settings)
+        self._target_spec = TargetSpec(SimConfig.settings.node_set, None)
+        if SimConfig.use_neuron or SimConfig.runtime.coreneuron_direct_mode:
             self._sonatareport_helper = Nd.SonataReportHelper(Nd.dt, True)  # ruff: ignore[boolean-positional-value-in-call]
-        self._sonata_circuits = SimConfig.sonata_circuits
         self._dump_cell_state_gids = get_debug_cell_gids(options)
         self._core_replay_file = ""
         self._is_ngv_run = any(
-            c.engine.__name__ == "NGVEngine" for c in self._sonata_circuits.values() if c.engine
+            c.engine.__name__ == "NGVEngine"
+            for c in SimConfig.settings.circuits.values()
+            if c.engine
         )
         self._initial_rss = 0
         self._cycle_i = 0
@@ -423,14 +416,10 @@ class Node:
     def _reset(self):
         """Resets internal state for a new simulation cycle.
 
-        Ensures `_run_conf` is a valid dictionary, initializes core attributes,
-        and registers global targets and cell managers.
+        Initializes core attributes, and registers global targets and cell managers.
 
         Note: remember to call Nd.init(...) before to ensure/load neurodamus mods
         """
-        if not self._run_conf or not isinstance(self._run_conf, RunConfig):
-            raise ValueError("Invalid `_run_conf`: Must be a dictionary for multi-cycle runs.")
-
         # Init unconditionally
         self._circuits = CircuitManager()
         self._stim_list = None
@@ -453,13 +442,10 @@ class Node:
     stims = property(lambda self: self._stim_list)
     reports = property(lambda self: self._report_list)
 
-    def all_circuits(self):
-        yield from self._sonata_circuits.values()
-
     # -
     def load_targets(self):
         """Initialize targets. Nodesets are loaded on demand."""
-        for circuit in self.all_circuits():
+        for circuit in SimConfig.settings.circuits.values():
             log_verbose("Loading targets for circuit %s", circuit.name or "(default)")
             self._target_manager.load_targets(circuit)
 
@@ -472,7 +458,7 @@ class Node:
         """
         log_stage("Computing Load Balance")
         circuit = None
-        for name, circuit in self._sonata_circuits.items():
+        for name, circuit in SimConfig.settings.circuits.items():
             if circuit.population_type != "virtual":
                 logging.info("Activating experimental LB for Sonata circuit '%s'", name)
                 break
@@ -486,14 +472,12 @@ class Node:
             logging.info(" => No circuit for Load Balancing. Skipping... ")
             return None
 
-        _ = PopulationNodes.offset_freezer()  # Dont offset while in loadbal
-
         # Info about the cells to be distributed
         target_spec = TargetSpec(circuit.target.nodeset_name, circuit.target.population_name)
         target = self.target_manager.get_target(target_spec)
 
         # Check / set load balance mode
-        lb_mode = LoadBalance.select_lb_mode(SimConfig, self._run_conf, target)
+        lb_mode = LoadBalance.select_lb_mode(SimConfig, target)
         if lb_mode == LoadBalanceMode.RoundRobin:
             return None
         if lb_mode == LoadBalanceMode.Memory:
@@ -510,7 +494,7 @@ class Node:
             return load_balancer
 
         logging.info("Could not reuse load balance data. Doing a Full Load-Balance")
-        cell_dist = self._circuits.new_node_manager(circuit, self._target_manager, self._run_conf)
+        cell_dist = self._circuits.new_node_manager(circuit, self._target_manager)
         with load_balancer.generate_load_balance(target_spec, cell_dist):
             # Instantiate the circuit cells and synapses to evaluate complexities
             cell_dist.finalize()
@@ -525,7 +509,7 @@ class Node:
         return load_balancer
 
     def _memory_mode_load_balancing(self):
-        filename = f"allocation_r{MPI.size}_c{SimConfig.modelbuilding_steps}.pkl.gz"
+        filename = f"allocation_r{MPI.size}_c{SimConfig.runtime.modelbuilding_steps}.pkl.gz"
 
         file_exists = ospath.exists(filename)
         MPI.barrier()
@@ -539,12 +523,11 @@ class Node:
             self._dry_run_stats.try_import_cell_memory_usage()
             if not self._dry_run_stats.cell_memory_usage.preloaded:
                 logging.warning("Cell memory usage file not found. Computing on-the-fly.")
-                for circuit in self._sonata_circuits.values():
+                for circuit in SimConfig.settings.circuits.values():
                     if circuit.population_type == "biophysical":
                         cell_distributor = self._circuits.new_node_manager(
                             circuit,
                             self._target_manager,
-                            self._run_conf,
                             loader_opts={
                                 "load_mode": "load_nodes_metype",
                                 "dry_run_stats": self._dry_run_stats,
@@ -570,7 +553,7 @@ class Node:
                 self._dry_run_stats.export_cell_memory_usage()
 
             alloc, _, _ = self._dry_run_stats.distribute_cells_with_validation(
-                MPI.size, SimConfig.modelbuilding_steps
+                MPI.size, SimConfig.runtime.modelbuilding_steps
             )
 
             # reset since we instantiated
@@ -589,7 +572,7 @@ class Node:
         """Instantiate and distributes the cells of the network.
         Any targets will be updated to know which cells are local to the cpu.
         """
-        if SimConfig.dry_run:
+        if SimConfig.cli_options.dry_run:
             logging.info("Memory usage after inizialization:")
             print_mem_usage()
             loader_opts = {"dry_run_stats": self._dry_run_stats}
@@ -599,22 +582,21 @@ class Node:
         loader_opts["cycle_i"] = self._cycle_i
 
         # Check dynamic attributes required before loading cells
-        SimConfig.check_cell_requirements(self.target_manager)
+        check_cell_requirements(SimConfig, self.target_manager)
 
         log_stage("LOADING NODES")
         config = SimConfig.cli_options
         if not load_balance:
             logging.info("Load-balance object not present. Continuing Round-Robin...")
 
-        for name, circuit in self._sonata_circuits.items():
+        for name, circuit in SimConfig.settings.circuits.items():
             log_stage("Circuit %s", name)
-            if config.restrict_node_populations and name not in config.restrict_node_populations:
+            if name not in config.restrict_node_populations:
                 logging.warning("Skipped node population (restrict_node_populations)")
                 continue
             self._circuits.new_node_manager(
                 circuit,
                 self._target_manager,
-                self._run_conf,
                 load_balancer=load_balance,
                 loader_opts=loader_opts,
             )
@@ -626,7 +608,7 @@ class Node:
 
         for cell_manager in self._circuits.all_node_managers():
             log_stage("Circuit %s", cell_manager.circuit_name or "(default)")
-            if SimConfig.dry_run:
+            if SimConfig.cli_options.dry_run:
                 cell_manager.finalize(dry_run_stats_obj=self._dry_run_stats)
             else:
                 cell_manager.finalize()
@@ -644,20 +626,21 @@ class Node:
         for edge in self._edges_to_load():
             self._load_edge(edge, load_offsets=self._is_ngv_run, dry_run_stats=self._dry_run_stats)
 
-        if SimConfig.dry_run:
+        if SimConfig.cli_options.dry_run:
             self.syn_total_memory = self._dry_run_stats.collect_display_syn_counts()
             return
 
         log_stage("Configuring connections...")
-        for conn_conf in SimConfig.connections:
+        for conn_conf in SimConfig.settings.connections:
             self._process_connection_configure(conn_conf)
 
         logging.info("Done, but waiting for all ranks")
 
-    def _edges_to_load(self) -> list[EdgePopulationConfig]:
+    @staticmethod
+    def _edges_to_load() -> list[EdgePopulationConfig]:
         edges = edges_to_load(
-            SimConfig.edges,
-            self._sonata_circuits,
+            SimConfig.settings.edges,
+            SimConfig.settings.circuits,
             SimConfig.cli_options.restrict_connectivity,
         )
         if not edges:
@@ -704,7 +687,7 @@ class Node:
         logging.debug("Using connection manager: %s", conn_manager)
         conn_manager.open_edge_location(edge.location)
         conn_manager.create_connections(
-            get_conn_stats=manager_kwa.get("get_conn_stats", SimConfig.dry_run)
+            get_conn_stats=manager_kwa.get("get_conn_stats", SimConfig.cli_options.dry_run)
         )
 
     def _process_connection_configure(self, conn_conf):
@@ -728,8 +711,8 @@ class Node:
     def enable_stimulus(self):
         """Iterate over any stimulus defined in the config file given to the simulation
         and instantiate them.
-        This passes the raw text in field/value pairs to a StimulusManager object to interpret the
-        text and instantiate an actual stimulus object.
+        This passes each libsonata input to a StimulusManager object, which instantiates an actual
+        stimulus object.
         """
         if Feature.Stimulus not in SimConfig.cli_options.restrict_features:
             logging.warning("Skipped Stimulus (restrict_features)")
@@ -741,21 +724,14 @@ class Node:
         # instantiate
         self._stim_manager = StimulusManager(self._target_manager)
 
-        for stim in SimConfig.stimuli:
-            target_spec = TargetSpec(stim.get("Target"), None)
-
-            stim_pattern = stim["Pattern"]
-            if stim_pattern == "SynapseReplay":
+        for name, stim in SimConfig.settings.stimuli.items():
+            if isinstance(stim, libsonata.SimulationConfig.SynapseReplay):
                 continue  # Handled by enable_replay
-            logging.info(
-                " * [STIM] %s (%s): -> %s",
-                stim["Name"],
-                stim_pattern,
-                target_spec,
-            )
+            target_spec = TargetSpec(stim.node_set, None)
+            logging.info(" * [STIM] %s (%s): -> %s", name, stim.module.name, target_spec)
             self._stim_manager.interpret(target_spec, stim)
 
-        if SimConfig.has_extracellular_stimulus:
+        if SimConfig.runtime.has_extracellular_stimulus:
             logging.info("Inject extracellular stimuli")
             SpatiallyUniformEField.apply_all_stimuli(self._target_manager._cell_manager)
 
@@ -773,30 +749,19 @@ class Node:
             logging.info(" -> [REPLAY] Reusing stim file from previous cycle")
             return
 
-        for stim in SimConfig.stimuli:
-            if stim.get("Pattern") != "SynapseReplay":
+        for name, stim in SimConfig.settings.stimuli.items():
+            if not isinstance(stim, libsonata.SimulationConfig.SynapseReplay):
                 continue
-            target = stim["Target"]
-            source = stim.get("Source")
-            stim_name = stim["Name"]
-
             #  - delay: Spike replays are suppressed until a certain time
-            delay = stim.get("Delay", 0.0)
-            logging.info(
-                " * [SYN REPLAY] %s -> %s (delay: %d)",
-                stim_name,
-                target,
-                delay,
-            )
-            self._enable_replay(source, target, stim, delay=delay)
+            logging.info(" * [SYN REPLAY] %s -> %s (delay: %d)", name, stim.node_set, stim.delay)
+            self._enable_replay(stim)
 
     # -
-    def _enable_replay(
-        self, source, target, stim_conf, tshift=0.0, delay=0.0, connectivity_type=None
-    ):
-        ptype_cls = EngineBase.connection_types.get(connectivity_type)
+    def _enable_replay(self, stim: libsonata.SimulationConfig.SynapseReplay):
+        ptype_cls = EngineBase.connection_types.get(None)
+        source = None  # any population, SONATA has no source for a replay
         src_target = self.target_manager.get_target(source)
-        dst_target = self.target_manager.get_target(target)
+        dst_target = self.target_manager.get_target(stim.node_set)
 
         if SimConfig.restore_coreneuron:
             pop_offsets, alias_pop, _virtual_pop_offsets = CircuitManager.read_population_offsets()
@@ -804,7 +769,7 @@ class Node:
         for src_pop in src_target.population_names:
             try:
                 log_verbose("Loading replay spikes for population '%s'", src_pop)
-                spike_manager = SpikeManager(stim_conf["SpikeFile"], tshift, src_pop)  # Disposable
+                spike_manager = SpikeManager(stim.spike_file, 0.0, src_pop)  # Disposable
             except MissingSpikesPopulationError:
                 logging.info("  > No replay for src population: '%s'", src_pop)
                 continue
@@ -831,7 +796,7 @@ class Node:
                     dst_pop_str,
                     src_pop_offset,
                 )
-                conn_manager.replay(spike_manager, source, target, delay)
+                conn_manager.replay(spike_manager, source, stim.node_set, stim.delay)
 
     # -
     @mpi_no_errors
@@ -846,7 +811,7 @@ class Node:
         log_stage("Enabling modifications...")
 
         mod_manager = ModificationManager(self._target_manager)
-        for mod_info in SimConfig.modifications:
+        for mod_info in SimConfig.settings.conditions.modifications():
             mod_manager.interpret(mod_info)
 
     def write_and_get_population_offsets(self) -> tuple[dict, dict, dict]:
@@ -877,7 +842,9 @@ class Node:
         log_stage("Reports Enabling")
 
         # filter: only the enabled ones
-        reports_conf = {name: conf for name, conf in SimConfig.reports.items() if conf.enabled}
+        reports_conf = {
+            name: conf for name, conf in SimConfig.settings.reports.items() if conf.enabled
+        }
         self._report_list = []
 
         pop_offsets, alias_pop, _virtual_pop_offsets = self.write_and_get_population_offsets()
@@ -907,13 +874,13 @@ class Node:
 
             # Build final config. On errors log, stop only after all reports processed
             rep_params = create_report_parameters(
-                sim_end=self._run_conf.tstop,
+                sim_end=SimConfig.settings.run.tstop,
                 nd_t=Nd.t,
-                output_root=SimConfig.output_root,
+                output_root=SimConfig.settings.output_root,
                 rep_name=rep_name,
                 rep_conf=rep_conf,
                 target=target,
-                buffer_size=SimConfig.report_buffer_size,
+                buffer_size=SimConfig.runtime.report_buffer_size,
                 cumulative_error=cumulative_error,
             )
             if cumulative_error.is_error_appended:
@@ -937,7 +904,7 @@ class Node:
             # With coreneuron direct mode, enable fast membrane current calculation
             # for i_membrane
             if (
-                SimConfig.coreneuron_direct_mode and "i_membrane" in rep_params.report_on
+                SimConfig.runtime.coreneuron_direct_mode and "i_membrane" in rep_params.report_on
             ) or rep_params.type == libsonata.SimulationConfig.Report.Type.lfp:
                 Nd.cvode.use_fast_imem(1)
 
@@ -1007,15 +974,16 @@ class Node:
                     conf.compartment_set,
                 )
 
-    def _finalize_corenrn_reports(self, core_report_config, pop_offsets_alias):
+    @staticmethod
+    def _finalize_corenrn_reports(core_report_config, pop_offsets_alias):
         core_report_config.gather_compartment_set_points()
         core_report_config.set_pop_offsets(pop_offsets_alias[0])
-        core_report_config.set_spike_filename(self._run_conf.spikes_file)
+        core_report_config.set_spike_filename(SimConfig.settings.spikes_file)
         core_report_config.dump(CoreConfig.report_config_file_save)
 
     def _finalize_nrn_reports(self):
         # once all reports are created, we finalize the communicator for any reports
-        self._sonatareport_helper.set_max_buffer_size_hint(SimConfig.report_buffer_size)
+        self._sonatareport_helper.set_max_buffer_size_hint(SimConfig.runtime.report_buffer_size)
         self._sonatareport_helper.make_comm()
         self._sonatareport_helper.prepare_datasets()
 
@@ -1073,11 +1041,12 @@ class Node:
             corenrn_gen = SimConfig.use_coreneuron
         if corenrn_gen:
             self._coreneuron_configure_datadir(
-                corenrn_restore=False, coreneuron_direct_mode=SimConfig.coreneuron_direct_mode
+                corenrn_restore=False,
+                coreneuron_direct_mode=SimConfig.runtime.coreneuron_direct_mode,
             )
             self._coreneuron_write_sim_config(corenrn_restore=False)
 
-        if SimConfig.use_neuron or SimConfig.coreneuron_direct_mode:
+        if SimConfig.use_neuron or SimConfig.runtime.coreneuron_direct_mode:
             self._sim_init_neuron()
 
         assert not (SimConfig.use_neuron and SimConfig.use_coreneuron)
@@ -1101,13 +1070,13 @@ class Node:
         for mgr in self._circuits.all_node_managers():
             mgr.pre_stdinit()
 
-        is_save_state = SimConfig.save or SimConfig.restore
+        is_save_state = SimConfig.runtime.save or SimConfig.runtime.restore
         self._pc.setup_transfer()
 
         if spike_compress and not is_save_state and not self._is_ngv_run:
             # multisend 13 is combination of multisend(1) + two_phase(8) + two_intervals(4)
             # to activate set spike_compress=(0, 0, 13)
-            if SimConfig.loadbal_mode == LoadBalanceMode.Memory:
+            if SimConfig.runtime.loadbal_mode == LoadBalanceMode.Memory:
                 logging.info("Disabling spike compression for Memory Load Balance")
                 spike_compress = False
             if not isinstance(spike_compress, tuple):
@@ -1126,7 +1095,7 @@ class Node:
     # -
     def _sim_init_neuron(self):
         # === Neuron specific init ===
-        restore_path = SimConfig.restore
+        restore_path = SimConfig.runtime.restore
 
         # create a spike_id vector which stores the pairs for spikes and timings for
         # every engine
@@ -1223,7 +1192,7 @@ class Node:
         elif (
             self._cycle_i == 0
             and not corenrn_restore
-            and (SimConfig.cli_options.enable_shm and SimConfig.delete_corenrn_data)
+            and (SimConfig.cli_options.enable_shm and SimConfig.runtime.delete_corenrn_data)
         ):
             # Check for the available memory in /dev/shm and estimate the RSS by multiplying
             # the number of cycles in the multi-step model build with an approximate
@@ -1272,7 +1241,7 @@ class Node:
                     (shm_avail >> 20),
                     (mem_avail >> 20),
                 )
-        _SimConfig.coreneuron_datadir = (
+        SimConfig.runtime.coreneuron_datadir = (
             corenrn_datadir if not self._shm_enabled else corenrn_datadir_shm
         )
 
@@ -1283,7 +1252,7 @@ class Node:
 
         if not corenrn_restore:
             CompartmentMapping(self._circuits.global_manager).register_mapping()
-            if not SimConfig.coreneuron_direct_mode:
+            if not SimConfig.runtime.coreneuron_direct_mode:
                 with self._coreneuron_ensure_all_ranks_have_gids(CoreConfig.datadir):
                     self._pc.nrnbbcore_write(CoreConfig.datadir)
                     MPI.barrier()  # wait for all ranks to finish corenrn data generation
@@ -1296,16 +1265,16 @@ class Node:
             )
 
         core_simulation_config = CoreSimulationConfig(
-            outpath=CoreConfig.output_root,
+            outpath=SimConfig.settings.output_root,
             datpath=CoreConfig.datadir,
             tstop=Nd.tstop,
             dt=Nd.dt,
             prcellgid=prcellgid,
-            celsius=getattr(SimConfig, "celsius", 34.0),
-            voltage=getattr(SimConfig, "v_init", -65.0),
-            cell_permute=int(SimConfig.cell_permute),
+            celsius=SimConfig.settings.conditions.celsius,
+            voltage=SimConfig.settings.conditions.v_init,
+            cell_permute=int(SimConfig.runtime.cell_permute),
             pattern=self._core_replay_file or None,
-            seed=SimConfig.rng_info.getGlobalSeed(),
+            seed=SimConfig.runtime.rng_info.getGlobalSeed(),
             model_stats=int(SimConfig.cli_options.model_stats),
             report_conf=CoreConfig.report_config_file_save
             if not SimConfig.cli_options.disable_reports
@@ -1329,10 +1298,10 @@ class Node:
             self.sonata_spikes()
         if SimConfig.use_coreneuron:
             print_mem_usage()
-            if not SimConfig.coreneuron_direct_mode:
+            if not SimConfig.runtime.coreneuron_direct_mode:
                 self.clear_model(avoid_clearing_queues=False)
             self._run_coreneuron()
-            if SimConfig.coreneuron_direct_mode:
+            if SimConfig.runtime.coreneuron_direct_mode:
                 self.sonata_spikes()
         return timings
 
@@ -1348,7 +1317,7 @@ class Node:
     def _run_coreneuron():
         logging.info("Launching simulation with CoreNEURON")
         CoreConfig.psolve_core(
-            SimConfig.coreneuron_direct_mode,
+            SimConfig.runtime.coreneuron_direct_mode,
         )
         MPI.barrier()  # every rank has written its part of the reports
         Node._rename_coreneuron_report_files()
@@ -1361,8 +1330,8 @@ class Node:
         report.conf holds report names with whitespace replaced (see coreneuron_report_name),
         and CoreNEURON names each report's file after that.
         """
-        output_root = Path(CoreConfig.output_root)
-        for rep_conf in SimConfig.reports.values():
+        output_root = Path(SimConfig.settings.output_root)
+        for rep_conf in SimConfig.settings.reports.values():
             if not rep_conf.enabled:
                 continue
             file_name = Path(rep_conf.file_name).name
@@ -1377,8 +1346,8 @@ class Node:
         """
         events = defaultdict(list)  # each key (time) points to a list of handlers
 
-        if SimConfig.save:
-            tsave = SimConfig.tstop  # Consider 0 as the end too!
+        if SimConfig.runtime.save:
+            tsave = SimConfig.settings.run.tstop  # Consider 0 as the end too!
             save_f = self._create_save_handler()
             events[tsave].append(save_f)
 
@@ -1393,7 +1362,7 @@ class Node:
             syncs MPI, saves stimuli, flushes reports, clears the model,
             and logs progress.
             """
-            logging.info("Saving State... (t=%f)", SimConfig.tstop)
+            logging.info("Saving State... (t=%f)", SimConfig.settings.run.tstop)
             MPI.barrier()
             self._stim_manager.saveStatePreparation(self._bbss)
             log_verbose("SaveState Initialization Done")
@@ -1446,10 +1415,9 @@ class Node:
     # psolve_loop: There was an issue where MPI collective routines for reporting and spike exchange
     # are mixed such that some cpus are blocked waiting to complete reporting while others to
     # finish spike exchange. As a work-around, periodically halt simulation and flush reports
-    # Default is 25 ms / cycle
     def _psolve_loop(self, tstop):
         cur_t = round(Nd.t, 2)  # fp innnacuracies could lead to infinitesimal loops
-        buffer_t = SimConfig.buffer_time
+        buffer_t = 25  # ms
         for _ in range(math.ceil((tstop - cur_t) / buffer_t)):
             next_flush = min(tstop, cur_t + buffer_t)
             self._pc.psolve(next_flush)
@@ -1497,10 +1465,10 @@ class Node:
 
     def sonata_spikes(self):
         """Write the spike events that occured on each node into a single output SONATA file."""
-        output_root = SimConfig.output_root_path(create=True)
+        output_root = SimConfig.output_root_path()
         if hasattr(self._sonatareport_helper, "create_spikefile"):
             # Write spike report for multiple populations if exist
-            spike_path = self._run_conf.spikes_file
+            spike_path = SimConfig.settings.spikes_file
 
             # Get only the spike file name
             file_name = spike_path.split("/")[-1] if spike_path is not None else "out.h5"
@@ -1578,10 +1546,14 @@ class Node:
         print_mem_usage()
 
         # Coreneuron runs clear the model before starting
-        if not SimConfig.use_coreneuron or SimConfig.simulate_model is False:
+        if not SimConfig.use_coreneuron or SimConfig.cli_options.simulate_model is False:
             self.clear_model(avoid_creating_objs=True)
 
-        if SimConfig.delete_corenrn_data and not SimConfig.save and not SimConfig.dry_run:
+        if (
+            SimConfig.runtime.delete_corenrn_data
+            and not SimConfig.runtime.save
+            and not SimConfig.cli_options.dry_run
+        ):
             with timeit(name="Delete corenrn data"):
                 self.coreneuron_cleanup()
                 MPI.barrier()
@@ -1590,10 +1562,10 @@ class Node:
     @run_only_rank0
     def move_dumpcellstates_to_output_root():
         """Check for .corenrn or .nrn files in the current directory
-        and move them to CoreConfig.output_root_path(create=True).
+        and move them to SimConfig.output_root_path().
         """
         current_dir = Path.cwd()
-        output_root = Path(SimConfig.output_root_path(create=True))
+        output_root = Path(SimConfig.output_root_path())
 
         # Iterate through files in the current directory
         for file in current_dir.iterdir():
@@ -1632,7 +1604,7 @@ class Neurodamus(Node):
 
         Node.__init__(self, config_path_or_obj, user_opts)
 
-        if SimConfig.dry_run:
+        if SimConfig.cli_options.dry_run:
             if self._is_ngv_run:
                 raise Exception("Dry run not available for ngv circuit")
             self._dry_run_stats = DryRunStats()
@@ -1645,7 +1617,7 @@ class Neurodamus(Node):
 
         if SimConfig.restore_coreneuron:
             self._coreneuron_restore()
-        elif SimConfig.build_model:
+        elif SimConfig.runtime.build_model:
             self._instantiate_simulation()
 
         # Remove .SUCCESS file if exists
@@ -1690,7 +1662,7 @@ class Neurodamus(Node):
             return
 
         log_stage("Creating connections in the simulator")
-        base_seed = self._run_conf.base_seed  # base seed for synapse RNG
+        base_seed = SimConfig.settings.run.random_seed  # base seed for synapse RNG
         for syn_manager in self._circuits.all_synapse_managers():
             syn_manager.finalize(base_seed)
         print_mem_usage()
@@ -1761,7 +1733,7 @@ class Neurodamus(Node):
         (in save_path or output_root)
         """
         self._coreneuron_configure_datadir(
-            corenrn_restore=True, coreneuron_direct_mode=SimConfig.coreneuron_direct_mode
+            corenrn_restore=True, coreneuron_direct_mode=SimConfig.runtime.coreneuron_direct_mode
         )
 
         # handle coreneuron_input movements
@@ -1790,7 +1762,7 @@ class Neurodamus(Node):
 
         It is based on configuration and system constraints.
         """
-        n_cycles = SimConfig.modelbuilding_steps
+        n_cycles = SimConfig.runtime.modelbuilding_steps
         # No multi-cycle. Trivial result, this is always possible
         if n_cycles == 1:
             return n_cycles
@@ -1844,7 +1816,7 @@ class Neurodamus(Node):
 
         PopulationNodes.freeze_offsets()
 
-        if SimConfig.loadbal_mode != LoadBalanceMode.Memory:
+        if SimConfig.runtime.loadbal_mode != LoadBalanceMode.Memory:
             sub_targets = target.generate_subtargets(self._n_cycles)
 
         for cycle_i in range(self._n_cycles):
@@ -1855,11 +1827,11 @@ class Neurodamus(Node):
 
             self.clear_model()
 
-            if SimConfig.loadbal_mode != LoadBalanceMode.Memory:
+            if SimConfig.runtime.loadbal_mode != LoadBalanceMode.Memory:
                 for cur_target in sub_targets[cycle_i]:
                     self._target_manager.register_target(cur_target)
                     pop = next(iter(cur_target.population_names))
-                    for circuit in self._sonata_circuits.values():
+                    for circuit in SimConfig.settings.circuits.values():
                         if circuit.target.population_name == pop:
                             circuit.target.nodeset_name = cur_target.name
 
@@ -1892,22 +1864,19 @@ class Neurodamus(Node):
 
         # Check connection block configuration and raise warnings for overriding
         # parameters
-        SimConfig.check_connections_configure(self._target_manager)
+        check_connections_configure(SimConfig, self._target_manager)
 
         self._build_model()
 
     # -
     @timeit(name="finished Run")
-    def run(self, cleanup=True):
+    def run(self):
         """Prepares and launches the simulation according to the loaded config.
         If '--only-build-model' option is set, simulation is skipped.
 
-        Args:
-            cleanup (bool): Free up the model and intermediate files [default: true]
-                Rationale is: the high-level run() method it's typically for a
-                one shot simulation so we should cleanup. If not it can be set to False
+        Afterwards it frees the model, and removes the CoreNEURON input data unless it is kept.
         """
-        if SimConfig.dry_run:
+        if SimConfig.cli_options.dry_run:
             log_stage("============= DRY RUN (SKIP SIMULATION) =============")
             if not self._dry_run_stats.cell_memory_usage.preloaded:
                 self._dry_run_stats.collect_all_mpi()
@@ -1915,19 +1884,19 @@ class Neurodamus(Node):
             self._dry_run_stats.estimate_cell_memory()
             self._dry_run_stats.display_total()
             self._dry_run_stats.display_node_suggestions()
-            ranks = self._dry_run_stats.get_num_target_ranks(SimConfig.num_target_ranks)
+            ranks = self._dry_run_stats.get_num_target_ranks(SimConfig.cli_options.num_target_ranks)
             try:
                 self._dry_run_stats.distribute_cells_with_validation(
-                    ranks, SimConfig.modelbuilding_steps
+                    ranks, SimConfig.runtime.modelbuilding_steps
                 )
             except RuntimeError:
                 logging.exception("Dry run failed")
             return
 
-        if not SimConfig.simulate_model:
+        if not SimConfig.cli_options.simulate_model:
             self.sim_init()
             log_stage("======== [SKIPPED] SIMULATION (MODEL BUILD ONLY) ========")
-        elif not SimConfig.build_model:
+        elif not SimConfig.runtime.build_model:
             log_stage("============= SIMULATION (SKIP MODEL BUILD) =============")
             # coreneuron needs the report file created
             self._run_coreneuron()
@@ -1947,8 +1916,8 @@ class Neurodamus(Node):
 
         # Save seclamp holding currents for gap junction user corrections
         if (
-            gj_target_pop := SimConfig.beta_features.get("gapjunction_target_population")
-        ) and SimConfig.beta_features.get("procedure_type") == "find_holding_current":
+            gj_target_pop := SimConfig.settings.beta_features.get("gapjunction_target_population")
+        ) and SimConfig.settings.beta_features.get("procedure_type") == "find_holding_current":
             gj_manager = self._circuits.get_edge_manager(
                 gj_target_pop, gj_target_pop, GapJunctionManager
             )
@@ -1956,8 +1925,7 @@ class Neurodamus(Node):
 
         self.move_dumpcellstates_to_output_root()
 
-        if cleanup:
-            self.cleanup()
+        self.cleanup()
 
     @staticmethod
     @run_only_rank0

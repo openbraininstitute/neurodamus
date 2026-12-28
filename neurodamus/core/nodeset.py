@@ -4,8 +4,6 @@ global overlapping
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-
 import libsonata
 import numpy as np
 
@@ -122,15 +120,6 @@ class PopulationNodes:
                 # We are in a subsequent nodeset - re-set offsetting
                 gidpop._compute_offset(prev_gidpop)
             prev_gidpop = gidpop
-
-    @classmethod
-    @contextmanager
-    def offset_freezer(cls):
-        cls._do_offsetting = False
-        try:
-            yield
-        finally:
-            cls._do_offsetting = True
 
 
 class SelectionNodeSet:

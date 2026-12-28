@@ -7,8 +7,7 @@ import numpy.testing as npt
 import pytest
 
 from neurodamus.core import NeuronWrapper as Nd
-from neurodamus.core.configuration import GlobalConfig, LogLevel, SimConfig
-from neurodamus.io.sonata_config import ConnectionOverride
+from neurodamus.core.configuration import ConnectionOverride, GlobalConfig, LogLevel, SimConfig
 from neurodamus.io.synapse_reader import SynapseParameters
 from neurodamus.node import Node
 from neurodamus.utils.logging import log_verbose
@@ -37,7 +36,7 @@ def test_synapses_params():
         modoverride= "GluSynapse",
         weight=conn_weight,
     )
-    SimConfig.connections.append(CONN_plast)
+    SimConfig.settings.connections.append(CONN_plast)
     # init_I_E
     CONN_i2e = ConnectionOverride(
         name="init_I_E",
@@ -45,7 +44,7 @@ def test_synapses_params():
         destination="post_L5_PC",
         weight=conn_weight,
     )
-    SimConfig.connections.append(CONN_i2e)
+    SimConfig.settings.connections.append(CONN_i2e)
 
     # setup sim
     n.load_targets()
@@ -54,7 +53,7 @@ def test_synapses_params():
 
     # init
     for syn_manager in n._circuits.all_synapse_managers():
-        syn_manager.finalize(n._run_conf.base_seed)
+        syn_manager.finalize(SimConfig.settings.run.random_seed)
     n.sim_init()
 
     # 1) get synapse parameters from libsonata
@@ -119,7 +118,7 @@ def test_synapses_params():
 
     for df in dfs.values():
         tmp = wrapU(df["u_syn"], df["u_hill_coefficient"])
-        SynapseParameters._patch_scale_U_param(tmp, SimConfig.extracellular_calcium, [])
+        SynapseParameters._patch_scale_U_param(tmp, SimConfig.settings.conditions.extracellular_calcium, [])
         df["u_syn"] = tmp.U
 
     # 2) get values from NEURON
