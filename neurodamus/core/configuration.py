@@ -2,10 +2,10 @@
 
 import logging
 import os
-import os.path
 import re
 from collections import defaultdict
 from collections.abc import Generator
+from copy import deepcopy
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -15,7 +15,7 @@ import libsonata
 from . import EngineBase
 from ._shmutils import SHMUtil
 from neurodamus.io.lfp_reader import LFPFileReader
-from neurodamus.io.sonata_config import SonataConfig
+from neurodamus.io.sonata_config import LoadedSimulationConfig, load_simulation_config
 from neurodamus.utils.logging import log_verbose
 from neurodamus.utils.pyutils import ConfigT, StrEnumBase
 
@@ -129,20 +129,6 @@ class CliOptions(ConfigT):
     restrict_connectivity = 0  # no restriction, 1 to disable projections, 2 to disable all
 
 
-class CircuitConfig(ConfigT):
-    name = None
-    Engine = None
-    nrnPath = ConfigT.REQUIRED  # ruff: ignore[mixed-case-variable-in-class-scope]
-    CellLibraryFile = ConfigT.REQUIRED
-    METypePath = None
-    MorphologyType = None
-    MorphologyPath = None
-    PopulationName = None
-    NodesetName = None
-    DetailedAxon = False
-    PopulationType = None
-
-
 class LoadBalanceMode(Enum):
     """An enumeration, inc parser, of the load balance modes."""
 
@@ -205,7 +191,11 @@ class LoadBalanceMode(Enum):
 
 
 class _SimConfig:
-    """A class initializing several HOC config objects and proxying to simConfig"""
+    """Compatibility facade for per-run settings and runtime initialization.
+
+    Class-owned settings remain for existing consumers; init resets them before
+    loading a new run. Configuration loading itself is independent of NEURON.
+    """
 
     cli_options = None
     run_conf = None
@@ -218,12 +208,15 @@ class _SimConfig:
     modifications = None
     beta_features = None
 
-    # Hoc objects used
-    _config_parser = None
-    _parsed_run = None
-    _simulation_config = None
-    _simconf = None
+    conditions = None
+    _circuit_info = None
+
+    # Runtime objects and derived settings
     rng_info = None
+    celsius = None
+    v_init = None
+    tstop = None
+    second_order = None
 
     # In principle not all vars need to be required as they'r set by the parameter functions
     simulation_config_dir = None
@@ -251,7 +244,6 @@ class _SimConfig:
     crash_test_mode = False
     has_extracellular_stimulus = False
 
-    _validators = []
     _cell_requirements = {}
 
     restore_coreneuron = property(lambda self: self.use_coreneuron and bool(self.restore))
@@ -259,47 +251,60 @@ class _SimConfig:
 
     @classmethod
     def init(cls, sim_config: libsonata.SimulationConfig, cli_options):
-        """Initialize the simulation configuration.
+        """Load, resolve and validate the simulation configuration.
+
+        This does not initialize NEURON or change simulator state: call
+        ``initialize_runtime`` afterwards to apply the settings.
 
         Args:
             sim_config: A ``libsonata.SimulationConfig`` instance.
             cli_options: A dictionary of CLI options.
         """
-        # Import scope-level to avoid cross module dependency
-        from . import NeuronWrapper as Nd
-
-        # Ensure NEURON is initialized (no-op if already done by Node)
-        Nd.init()
-        cls.simulation_config_dir = sim_config.base_path
-
-        # Parse the full config
-        cls._config_parser = SonataConfig(sim_config)
+        cls._reset_settings()
+        loaded = load_simulation_config(sim_config)
+        cls._load_settings(loaded)
 
         logging.info("Initializing Simulation Configuration and Validation")
         log_verbose("CLI Options: %s", cli_options)
-        cls._parsed_run = cls._config_parser.parsedRun
-        cls._simulation_config = cls._config_parser  # Please refactor me
         log_verbose(
             "SimulationConfigDir using directory of simulation config file: %s",
             cls.simulation_config_dir,
         )
 
-        cls.projections = cls._config_parser.parsedProjections
-        cls.connections = cls._config_parser.parsedConnects
-        cls.stimuli = cls._config_parser.parsedStimuli
-        cls.reports = cls._config_parser.parsedReports
-        cls.modifications = cls._config_parser.parsedModifications
-        cls.beta_features = cls._config_parser.beta_features
+        cls._apply_overrides(cli_options)
+        cls._validate_settings()
+
+    @classmethod
+    def _reset_settings(cls):
+        """Restore fresh defaults, including fields only conditionally assigned."""
+        for name, value in _SIM_CONFIG_DEFAULTS.items():
+            setattr(cls, name, deepcopy(value))
+
+    @classmethod
+    def _load_settings(cls, loaded: LoadedSimulationConfig):
+        cls.simulation_config_dir = loaded.base_path
+        cls.run_conf = loaded.run
+        cls.conditions = loaded.conditions
+        cls._circuit_info = loaded.circuits
+        cls.projections = loaded.projections
+        cls.connections = loaded.connections
+        cls.stimuli = loaded.stimuli
+        cls.reports = loaded.reports
+        cls.modifications = loaded.modifications
+        cls.beta_features = loaded.beta_features
+
+    @classmethod
+    def _apply_overrides(cls, cli_options):
         cls.cli_options = CliOptions(**(cli_options or {}))
 
         cls.dry_run = cls.cli_options.dry_run
         cls.crash_test_mode = cls.cli_options.crash_test
         cls.num_target_ranks = cls.cli_options.num_target_ranks
         cls.memory_tracker = MemoryTracker.from_string(cls.cli_options.memory_tracker)
-        # change simulator by request before validator and init hoc config
+        # Apply simulator override before validation and runtime initialization.
         if cls.cli_options.simulator:
             try:
-                cls._parsed_run.simulator = SIMULATOR_MAP[cls.cli_options.simulator]
+                cls.run_conf.simulator = SIMULATOR_MAP[cls.cli_options.simulator]
             except KeyError as err:
                 raise ValueError(
                     (
@@ -308,10 +313,48 @@ class _SimConfig:
                     )
                 ) from err
 
-        cls.run_conf = cls._parsed_run
-        for validator in cls._validators:
-            validator(cls)
+    @classmethod
+    def _validate_settings(cls):
+        """Resolve and validate settings in explicit dependency order.
 
+        File-system checks remain here; simulator side effects run only after
+        configuration validation succeeds.
+        """
+        for stage in (
+            _loadbal_mode,
+            _stimulus_params,
+            _set_simulator,
+            _spike_parameters,
+            _output_root,
+            _check_save,
+            _check_restore,
+            _check_model_build_mode,
+            _keep_coreneuron_data,
+            _report_buffer_size,
+            _model_building_steps,
+            _spikes_sort_order,
+            _coreneuron_direct_mode,
+            _cell_permute,
+            _extracellular_stimulation,
+            _lfp_electrodes_files,
+            _coreneuron_report_file_names,
+        ):
+            stage(cls)
+
+    @classmethod
+    def initialize_runtime(cls):
+        """Select runtime engines and apply the settings to NEURON/HOC.
+
+        Requires ``init``. Initializes NEURON if that has not been done yet, and
+        sets process-wide simulator state such as ``h.dt`` and mechanism globals.
+        """
+        from . import NeuronWrapper as Nd
+
+        Nd.init()
+        _circuits(cls)
+        _global_parameters(cls)
+        _simulator_globals(cls)
+        _second_order(cls)
         logging.info("Initializing hoc config objects")
         cls._init_hoc_config_objs()
 
@@ -379,7 +422,7 @@ class _SimConfig:
         """Init objects which parse/check configs in the hoc world"""
         from neuron import h
 
-        parsed_run = cls._parsed_run
+        parsed_run = cls.run_conf
 
         cls.rng_info = h.RNGSettings()
         rng_info_config = {
@@ -392,11 +435,6 @@ class _SimConfig:
         cls.rng_info.interpret(rng_info_config, cls.use_coreneuron)
 
         logging.info("User-defined RNG base seed %s", parsed_run.base_seed)
-
-    @classmethod
-    def validator(cls, f):
-        """Decorator to register parameters / config validators"""
-        cls._validators.append(f)
 
     @classmethod
     def update_connection_blocks(cls, alias):
@@ -435,7 +473,17 @@ class _SimConfig:
         _input_resistance(cls, target_manager)  # top_level
 
 
-# Singleton
+# Capture declared defaults before class-owned settings are mutated by a run.
+# Exclude methods and descriptors; deepcopy gives mutable defaults fresh owners.
+_SIM_CONFIG_DEFAULTS = {
+    name: deepcopy(value)
+    for name, value in vars(_SimConfig).items()
+    if not name.startswith("__")
+    and not callable(value)
+    and not isinstance(value, (classmethod, staticmethod, property))
+}
+
+# Singleton compatibility facade
 SimConfig = _SimConfig()
 
 
@@ -476,7 +524,6 @@ def _check_params(
             )
 
 
-@SimConfig.validator
 def _loadbal_mode(config: _SimConfig):
     cli_args = config.cli_options
     if Feature.LoadBalance not in cli_args.restrict_features:
@@ -487,15 +534,6 @@ def _loadbal_mode(config: _SimConfig):
     config.loadbal_mode = LoadBalanceMode.parse(lb_mode_str)
 
 
-@SimConfig.validator
-def _projection_params(config: _SimConfig):
-    required_fields = ("Path",)
-    for name, proj in config.projections.items():
-        _check_params("Projection " + name, proj, required_fields, (), ())
-        _validate_file_extension(proj.get("Path"))
-
-
-@SimConfig.validator
 def _stimulus_params(config: _SimConfig):
     required_fields = (
         "Mode",
@@ -568,49 +606,6 @@ def _stimulus_params(config: _SimConfig):
             config.has_extracellular_stimulus = True
 
 
-def make_circuit_config(config_dict, req_morphology=True):
-    if config_dict.get("CellLibraryFile") == "<NONE>":
-        config_dict["CellLibraryFile"] = False
-        config_dict["nrnPath"] = False
-        config_dict["MorphologyPath"] = False
-    elif config_dict.get("nrnPath") == "<NONE>":
-        config_dict["nrnPath"] = False
-    _validate_circuit_morphology(config_dict, req_morphology)
-    _validate_file_extension(config_dict.get("CellLibraryFile"))
-    _validate_file_extension(config_dict.get("nrnPath"))
-    return CircuitConfig(config_dict)
-
-
-def _validate_circuit_morphology(config_dict, required=True):
-    morph_path = config_dict.get("MorphologyPath")
-    morph_type = config_dict.get("MorphologyType")
-    if morph_path is None and required:
-        raise ConfigurationError("No morphology path provided (Required!)")
-    # Some circuit types may not require morphology files
-    if not morph_path:
-        log_verbose(" > Morphology src: <Disabled> MorphologyType: %s, ", morph_type or "<None>")
-        return
-    if morph_type is None:
-        logging.warning("MorphologyType not set. Assuming ascii and legacy /ascii subdir")
-        morph_type = "asc"
-        morph_path = os.path.join(morph_path, "ascii")
-        config_dict["MorphologyType"] = morph_type
-        config_dict["MorphologyPath"] = morph_path
-    assert morph_type in {"asc", "swc", "h5", "hoc"}, "Invalid MorphologyType"
-    log_verbose(" > MorphologyType = %s, src: %s", morph_type, morph_path)
-
-
-def _validate_file_extension(path):
-    if not path:
-        return
-    filepath = path.split(":")[0]  # for sonata, remove the edge_pop name appended to the file path
-    if filepath.endswith(".sonata"):
-        raise ConfigurationError(
-            "*.sonata files are no longer supported, please rename them to *.h5"
-        )
-
-
-@SimConfig.validator
 def _circuits(config: _SimConfig):
     POPULATION_TYPE_ENGINE_MAP = {
         "astrocyte": EngineBase.get("NGV"),
@@ -620,30 +615,29 @@ def _circuits(config: _SimConfig):
 
     circuit_configs = {}
 
-    for name, circuit_info in config._simulation_config.Circuit.items():
-        circuit_info["Engine"] = POPULATION_TYPE_ENGINE_MAP.get(
-            circuit_info["PopulationType"], EngineBase.get("METype")
+    for name, circuit_info in config._circuit_info.items():
+        circuit_info.engine = POPULATION_TYPE_ENGINE_MAP.get(
+            circuit_info.population_type, EngineBase.get("METype")
         )
 
-        log_verbose("CIRCUIT %s (%s)", name, circuit_info.get("Engine").__name__)
-        circuit_info.setdefault("nrnPath", False)
-        if config.cli_options.keep_axon and circuit_info["Engine"].__name__ == "METypeEngine":
+        log_verbose("CIRCUIT %s (%s)", name, circuit_info.engine.__name__)
+        if config.cli_options.keep_axon and circuit_info.engine.__name__ == "METypeEngine":
             log_verbose("Keeping axons ENABLED")
-            circuit_info.setdefault("DetailedAxon", True)
+            circuit_info.detailed_axon = True
 
-        circuit_configs[name] = make_circuit_config(circuit_info, req_morphology=False)
-        circuit_configs[name].name = name
+        if circuit_info.morphology_format not in {None, "asc", "swc", "h5", "hoc"}:
+            raise ConfigurationError("Invalid morphology format")
+        circuit_configs[name] = circuit_info
 
     # Sort so that iteration is deterministic
     config.sonata_circuits = dict(
         sorted(
             circuit_configs.items(),
-            key=lambda x: (x[1].Engine.CircuitPrecedence if x[1].Engine else 0, x[0]),
+            key=lambda x: (x[1].engine.CircuitPrecedence if x[1].engine else 0, x[0]),
         )
     )
 
 
-@SimConfig.validator
 def _global_parameters(config: _SimConfig):
     from neuron import h
 
@@ -664,7 +658,6 @@ def _global_parameters(config: _SimConfig):
     log_verbose("Global params: %s", " | ".join(p + f": {getattr(config, p)}" for p in props))
 
 
-@SimConfig.validator
 def _set_simulator(config: _SimConfig):
     user_config = config.cli_options
     simulator = config.run_conf.simulator
@@ -681,7 +674,6 @@ def _set_simulator(config: _SimConfig):
     config.use_coreneuron = simulator == libsonata.SimulationConfig.SimulatorType.CORENEURON
 
 
-@SimConfig.validator
 def _spike_parameters(config: _SimConfig):
     spike_location = config.run_conf.spike_location
     spike_threshold = config.run_conf.spike_threshold
@@ -691,7 +683,6 @@ def _spike_parameters(config: _SimConfig):
     config.spike_threshold = spike_threshold
 
 
-@SimConfig.validator
 def _simulator_globals(config: _SimConfig):
     # Import scope-level to avoid cross module dependency
     from . import NeuronWrapper as Nd
@@ -699,19 +690,17 @@ def _simulator_globals(config: _SimConfig):
     # Randomize GABA_A rise time in GABAABHelper.hoc for ProbGABAAB_EMS synapse model
     # ProbGABAAB_EMS.mod is not mandatory for all models unless "randomize_gaba_rise_time": true
     # in the simulation config file
-    if config._simulation_config.parsedConditions.randomize_gaba_rise_time:
+    if config.conditions.randomize_gaba_rise_time:
         if not hasattr(Nd.h, "ProbGABAAB_EMS"):
             raise ConfigurationError(
                 "Cannot enable randomize_gaba_rise_time, missing ProbGABAAB_EMS.mod"
             )
         Nd.load_hoc("GABAABHelper")
         # in GABAABHelper.hoc this is a string
-        Nd.randomize_Gaba_risetime = str(
-            config._simulation_config.parsedConditions.randomize_gaba_rise_time
-        )
+        Nd.randomize_Gaba_risetime = str(config.conditions.randomize_gaba_rise_time)
 
     # set the mechanism values
-    for suffix, dict_var in config._simulation_config.parsedConditions.mechanisms.items():
+    for suffix, dict_var in config.conditions.mechanisms.items():
         for name, value in dict_var.items():
             key = name + "_" + suffix
             log_verbose("GLOBAL %s = %s", key, value)
@@ -726,7 +715,6 @@ def _simulator_globals(config: _SimConfig):
                 )
 
 
-@SimConfig.validator
 def _second_order(config: _SimConfig):
     second_order = int(config.run_conf.second_order)
     from neuron import h
@@ -736,7 +724,6 @@ def _second_order(config: _SimConfig):
     h.secondorder = second_order
 
 
-@SimConfig.validator
 def _output_root(config: _SimConfig):
     """Confirm output_path exists and is usable"""
     output_path = config.run_conf.output_root
@@ -753,7 +740,6 @@ def _output_root(config: _SimConfig):
     config.output_root = str(output_path)
 
 
-@SimConfig.validator
 def _check_save(config: _SimConfig):
     cli_args = config.cli_options
     save_path = cli_args.save
@@ -773,7 +759,6 @@ def _check_save(config: _SimConfig):
     config.save = str(path_obj)
 
 
-@SimConfig.validator
 def _check_restore(config: _SimConfig):
     restore = config.cli_options.restore
     if not restore:
@@ -793,7 +778,6 @@ def _check_restore(config: _SimConfig):
     config.restore = str(path_obj)
 
 
-@SimConfig.validator
 def _check_model_build_mode(config: _SimConfig):
     user_config = config.cli_options
     config.build_model = user_config.build_model
@@ -853,7 +837,6 @@ def _check_model_build_mode(config: _SimConfig):
         raise ConfigurationError("Model build DISABLED but no CoreNeuron data found")
 
 
-@SimConfig.validator
 def _keep_coreneuron_data(config: _SimConfig):
     if config.use_coreneuron:
         keep_core_data = False
@@ -866,7 +849,6 @@ def _keep_coreneuron_data(config: _SimConfig):
     log_verbose("delete_corenrn_data = %s", config.delete_corenrn_data)
 
 
-@SimConfig.validator
 def _report_buffer_size(config: _SimConfig):
     user_config = config.cli_options
     if user_config.report_buffer_size is not None:
@@ -881,7 +863,6 @@ def _report_buffer_size(config: _SimConfig):
     config.report_buffer_size = report_buffer_size
 
 
-@SimConfig.validator
 def _model_building_steps(config: _SimConfig):
     user_config = config.cli_options
     if user_config.modelbuilding_steps is not None:
@@ -900,7 +881,6 @@ def _model_building_steps(config: _SimConfig):
     config.modelbuilding_steps = ncycles
 
 
-@SimConfig.validator
 def _spikes_sort_order(config: _SimConfig):
     order = config.run_conf.spikes_sort_order
     if order not in {
@@ -912,7 +892,6 @@ def _spikes_sort_order(config: _SimConfig):
         )
 
 
-@SimConfig.validator
 def _coreneuron_direct_mode(config: _SimConfig):
     user_config = config.cli_options
     direct_mode = user_config.coreneuron_direct_mode
@@ -936,7 +915,6 @@ def _coreneuron_direct_mode(config: _SimConfig):
     config.coreneuron_direct_mode = direct_mode
 
 
-@SimConfig.validator
 def _cell_permute(config: _SimConfig):
     user_config = config.cli_options
     if user_config.cell_permute is not None:
@@ -948,7 +926,6 @@ def _cell_permute(config: _SimConfig):
         )
 
 
-@SimConfig.validator
 def _extracellular_stimulation(config: _SimConfig):
     if config.has_extracellular_stimulus and config.use_coreneuron:
         raise ConfigurationError(
@@ -957,7 +934,6 @@ def _extracellular_stimulation(config: _SimConfig):
         )
 
 
-@SimConfig.validator
 def _lfp_electrodes_files(config: _SimConfig):
     """Validate LFP electrode files early during configuration (fail fast)."""
     if not config.use_coreneuron or config.cli_options.disable_reports:
@@ -967,7 +943,6 @@ def _lfp_electrodes_files(config: _SimConfig):
             LFPFileReader.validate(rep_conf.electrodes_file)
 
 
-@SimConfig.validator
 def _coreneuron_report_file_names(config: _SimConfig):
     """Refuse two reports that CoreNEURON would write to the same file.
 

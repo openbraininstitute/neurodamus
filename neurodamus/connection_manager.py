@@ -14,7 +14,7 @@ import numpy as np
 from .connection import Connection, ReplayMode
 from .core import MPI, NeuronWrapper as Nd, ProgressBarRank0 as ProgressBar, run_only_rank0
 from .core.configuration import ConfigurationError, GlobalConfig, SimConfig
-from .io.sonata_config import ConnectionTypes
+from .io.population_config import ConnectionTypes
 from .io.synapse_reader import SonataReader
 from .target_manager import TargetManager, TargetSpec
 from .utils import compat
@@ -234,10 +234,8 @@ class ConnectionManagerBase:
         name = self.__class__.__name__
         return f"<{name:s} | {self._src_cell_manager!s:s} -> {self._cell_manager!s:s}>"
 
-    def open_edge_location(self, syn_source, _circuit_conf, **kw):
-        edge_file, *pop = syn_source.split(":")
-        pop_name = pop[0] if pop else None
-        return self.open_synapse_file(edge_file, pop_name, **kw)
+    def open_edge_location(self, location, _circuit_conf, **kw):
+        return self.open_synapse_file(location.file, location.population, **kw)
 
     def open_synapse_file(self, synapse_file, edge_population, *, src_pop_name=None, **_kw):
         """Initializes a reader for Synapses config objects and associated population
@@ -1073,10 +1071,10 @@ class SynapseRuleManager(ConnectionManagerBase):
         """
         super().__init__(circuit_conf, target_manager, cell_manager, src_cell_manager, **kw)
         # SynapseRuleManager opens synapse file and init populations
-        syn_source = circuit_conf.get("nrnPath")
-        if syn_source:
+        inner_edge = getattr(circuit_conf, "inner_edge", None)
+        if inner_edge is not None:
             logging.info("Init %s. Options: %s", type(self).__name__, kw)
-            self.open_edge_location(syn_source, circuit_conf, **kw)
+            self.open_edge_location(inner_edge.location, circuit_conf, **kw)
 
     def finalize(self, base_seed=0, **kwargs):
         """Create the actual synapses and netcons. See super() docstring"""

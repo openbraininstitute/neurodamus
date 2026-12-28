@@ -8,7 +8,7 @@ from .core import (
     NeuronWrapper as Nd,
 )
 from .core.configuration import SimConfig
-from .io.sonata_config import ConnectionTypes
+from .io.population_config import ConnectionTypes
 from .io.synapse_reader import SonataReader, SynapseParameters
 from .metype import Cell_V6
 

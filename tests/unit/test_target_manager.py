@@ -1,8 +1,15 @@
+import shutil
+from types import SimpleNamespace
+
 import libsonata
 import numpy as np
 import pytest
 
+from tests.conftest import RINGTEST_DIR
+
 from neurodamus import Neurodamus
+from neurodamus.io.population_config import NodePopulationConfig, PopulationLocation
+from neurodamus.target_manager import TargetManager
 
 Sections = libsonata.SimulationConfig.Report.Sections
 Compartments = libsonata.SimulationConfig.Report.Compartments
@@ -125,3 +132,19 @@ def test_has_whole_population(create_tmp_simulation_config_file):
     assert not target_manager.has_whole_population("RingA:oneCell", "RingA")
     assert not target_manager.has_whole_population("RingA", "RingB")
     assert not target_manager.has_whole_population("Ring:C", "RingC")
+
+
+def test_load_targets_accepts_any_file_extension(tmp_path):
+    """A skipped nodes file would leave the population without cells, and without an error."""
+    nodes_file = tmp_path / "nodes_A.sonata"
+    shutil.copy(RINGTEST_DIR / "nodes_A.h5", nodes_file)
+    manager = TargetManager(
+        SimpleNamespace(
+            config_node_sets_file=None,
+            target_file=str(RINGTEST_DIR / "nodesets.json"),
+            compartment_sets_file=None,
+        )
+    )
+    location = PopulationLocation(str(nodes_file), "RingA")
+    manager.load_targets(NodePopulationConfig(location=location))
+    assert manager._nodeset_reader.population_size("RingA") == 3

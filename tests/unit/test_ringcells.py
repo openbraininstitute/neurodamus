@@ -40,9 +40,9 @@ def check_cell(cell):
 ], indirect=True)
 def test_dump_RingB_2cells(create_tmp_simulation_config_file):
     n = neurodamus.Neurodamus(create_tmp_simulation_config_file, disable_reports=True)
-    edges_file, edge_pop = SimConfig.sonata_circuits["RingB"].nrnPath.split(":")
-    edge_storage = EdgeStorage(edges_file)
-    edges = edge_storage.open_population(edge_pop)
+    location = SimConfig.sonata_circuits["RingB"].inner_edge.location
+    edge_storage = EdgeStorage(location.file)
+    edges = edge_storage.open_population(location.population)
     src_gids = [0, 1]
     target_gids = [1, 0]
     for sgid, tgid in zip(src_gids, target_gids, strict=True):
@@ -102,13 +102,13 @@ def test_dump_RingA_RingB(create_tmp_simulation_config_file):
         check_cell(cell)
 
         if s_pop == t_pop:
-            edges_file, edge_pop = \
-                n.circuits.get_edge_managers(t_pop, t_pop)[0].circuit_conf.nrnPath.split(":")
+            edge_manager = n.circuits.get_edge_managers(t_pop, t_pop)[0]
+            location = edge_manager.circuit_conf.inner_edge.location
         else:
-            edges_file, edge_pop = \
-                n.circuits.get_edge_managers(s_pop, t_pop)[0].circuit_conf["Path"].split(":")
-        edge_storage = EdgeStorage(edges_file)
-        edges = edge_storage.open_population(edge_pop)
+            edge_manager = n.circuits.get_edge_managers(s_pop, t_pop)[0]
+            location = edge_manager.circuit_conf.location
+        edge_storage = EdgeStorage(location.file)
+        edges = edge_storage.open_population(location.population)
         selection = edges.afferent_edges(t_rawgid)
 
         nclist = Nd.cvode.netconlist(n._pc.gid2cell(sgid), cell, "")

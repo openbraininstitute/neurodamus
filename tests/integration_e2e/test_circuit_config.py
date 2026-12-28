@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 
 from neurodamus import Neurodamus
-from neurodamus.core.configuration import ConfigurationError
 from tests.conftest import SIM_DIR, USECASE3
 from tests.utils import ReportReader
 
@@ -74,9 +73,6 @@ def test_circuit_without_edges(create_tmp_simulation_config_file, tmp_path):
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [_EDGELESS_SIMULATION],
                          indirect=True)
 @pytest.mark.parametrize("edit_node, error, message", [
-    pytest.param(
-        lambda node, tmp_path: node.update(nodes_file=str(tmp_path / "unsupported.sonata")),
-        ConfigurationError, "no longer supported", id="legacy-extension"),
     pytest.param(
         lambda node, tmp_path: node.update(nodes_file=str(tmp_path / "missing_nodes.h5")),
         RuntimeError, "missing_nodes.h5", id="missing-nodes"),
