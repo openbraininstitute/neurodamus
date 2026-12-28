@@ -24,24 +24,24 @@ from neurodamus.io.sonata_config import SonataConfig, load_simulation_config
     indirect=True,
 )
 def test_ringtest_population(create_tmp_simulation_config):
-    config = load_simulation_config(create_tmp_simulation_config).circuits["RingA"]
-    assert config == NodePopulationConfig(
+    loaded = load_simulation_config(create_tmp_simulation_config)
+    assert loaded.circuits["RingA"] == NodePopulationConfig(
         location=PopulationLocation(str(RINGTEST_DIR / "nodes_A.h5"), "RingA"),
         target=PopulationTarget("Mosaic", "RingA"),
         population_type="biophysical",
         morphologies_dir=str(RINGTEST_DIR / "morphologies/asc"),
         morphology_format="asc",
         models_dir=str(RINGTEST_DIR / "hoc"),
-        inner_edge=EdgePopulationConfig(
-            location=PopulationLocation(
-                str(RINGTEST_DIR / "local_edges_A.h5"), "RingA__RingA__chemical"
-            ),
-            source="RingA",
-            destination="RingA",
-            connection_type=ConnectionTypes.Synaptic,
-            file_source="RingA",
-            file_target="RingA",
+    )
+    assert loaded.edges[0] == EdgePopulationConfig(
+        location=PopulationLocation(
+            str(RINGTEST_DIR / "local_edges_A.h5"), "RingA__RingA__chemical"
         ),
+        source="RingA",
+        destination="RingA",
+        connection_type=ConnectionTypes.Synaptic,
+        file_source="RingA",
+        file_target="RingA",
     )
 
 
@@ -49,7 +49,6 @@ def test_empty_population():
     config = NodePopulationConfig.empty()
     assert config.nodes_file is None
     assert config.name is None
-    assert config.inner_edge is None
     assert config.morphologies_dir is None
 
 
@@ -97,23 +96,14 @@ def load_edges(monkeypatch):
     return load
 
 
-def test_only_the_first_recurrent_edge_is_inner_connectivity(load_edges):
-    config = load_edges(
-        _edge("gap", type_="electrical"), _edge("first"), _edge("second"), _edge("A__A__chemical")
-    )
-    assert config.Circuit["A"].inner_edge.location.population == "first"
-    assert list(config.parsedProjections) == ["gap__A-A", "second__A-A", "A__A__chemical__A-A"]
-
-
-def test_point_process_edge_can_be_inner_connectivity(load_edges):
-    config = load_edges(_edge("points", type_="point_process"))
-    assert config.Circuit["A"].inner_edge.connection_type == ConnectionTypes.PointProcess
-    assert not config.parsedProjections
+def test_edges_keep_the_order_of_the_circuit(load_edges):
+    config = load_edges(_edge("gap", type_="electrical"), _edge("second"), _edge("first"))
+    assert [edge.location.population for edge in config.parsedEdges] == ["gap", "second", "first"]
 
 
 def test_neuroglial_edges_are_reversed(load_edges):
     config = load_edges(_edge("glia", "astro", "A", "synapse_astrocyte"))
-    edge = config.parsedProjections["glia__astro-A"]
+    (edge,) = config.parsedEdges
     assert (edge.source, edge.destination) == ("A", "astro")
     assert (edge.file_source, edge.file_target) == ("astro", "A")
 
@@ -122,14 +112,13 @@ def test_gliovascular_edges_get_the_vasculature(load_edges):
     endfeet = _edge("endfeet", "vessels", "astro", "endfoot")
     config = load_edges(endfeet)
     assert "vessels" not in config.Circuit
-    assert config.parsedProjections["endfeet__vessels-astro"].vasculature_path == "/vessels.h5"
+    assert config.parsedEdges[0].vasculature_path == "/vessels.h5"
 
     config = load_edges(endfeet, vasculature=False)
-    assert config.parsedProjections["endfeet__vessels-astro"].vasculature_path is None
+    assert config.parsedEdges[0].vasculature_path is None
 
 
 def test_unhandled_edge_type_is_skipped(load_edges, caplog):
     config = load_edges(_edge("odd", type_="odd_type"))
-    assert config.Circuit["A"].inner_edge is None
-    assert not config.parsedProjections
+    assert not config.parsedEdges
     assert "Unhandled synapse type: odd_type" in caplog.text

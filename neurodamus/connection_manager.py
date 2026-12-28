@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .connection import Connection, ReplayMode
-from .core import MPI, NeuronWrapper as Nd, ProgressBarRank0 as ProgressBar, run_only_rank0
+from .core import MPI, NeuronWrapper as Nd, ProgressBarRank0 as ProgressBar
 from .core.configuration import ConfigurationError, GlobalConfig, SimConfig
-from .io.population_config import ConnectionTypes
+from .io.population_config import ConnectionTypes, PopulationLocation
 from .io.synapse_reader import SonataReader
 from .target_manager import TargetManager, TargetSpec
 from .utils import compat
@@ -234,32 +234,23 @@ class ConnectionManagerBase:
         name = self.__class__.__name__
         return f"<{name:s} | {self._src_cell_manager!s:s} -> {self._cell_manager!s:s}>"
 
-    def open_edge_location(self, location, _circuit_conf, **kw):
-        return self.open_synapse_file(location.file, location.population, **kw)
-
-    def open_synapse_file(self, synapse_file, edge_population, *, src_pop_name=None, **_kw):
-        """Initializes a reader for Synapses config objects and associated population
-
-        Args:
-            synapse_file: The nrn/edge file. For old nrn files it may be a dir.
-            edge_population: The population of the edges
-            src_name: The source pop name, normally matching that of the source cell manager
-        """
+    def open_edge_location(self, location: PopulationLocation):
+        """Select the edge population to create connections from"""
+        synapse_file = location.file
         if not ospath.exists(synapse_file):
             raise ConfigurationError(f"Connectivity (Edge) file not found: {synapse_file}")
         if ospath.isdir(synapse_file):
             raise ConfigurationError("Edges source is a directory")
 
-        self._synapse_reader = self._open_synapse_file(synapse_file, edge_population)
+        self._synapse_reader = self._open_synapse_file(synapse_file, location.population)
         if self._load_offsets and not self._synapse_reader.has_property("synapse_index"):
             raise Exception(
                 "Synapse offsets required but not available. "
                 "Please use a more recent version of neurodamus-core/synapse-tool"
             )
 
-        self._init_conn_population(src_pop_name)
+        self._init_conn_population()
         self._unlock_all_connections()  # Allow appending synapses from new sources
-        return synapse_file
 
     def _open_synapse_file(self, synapse_file, pop_name):
         logging.debug("Opening Synapse file %s, population: %s", synapse_file, pop_name)
@@ -267,9 +258,8 @@ class ConnectionManagerBase:
             synapse_file, pop_name, extracellular_calcium=SimConfig.extracellular_calcium
         )
 
-    def _init_conn_population(self, src_pop_name):
-        if not src_pop_name:
-            src_pop_name = self.src_node_population
+    def _init_conn_population(self):
+        src_pop_name = self.src_node_population
         dst_pop_name = self.dst_node_population
         src_pop_id, dst_pop_id = self._compute_pop_ids(src_pop_name, dst_pop_name)
 
@@ -282,9 +272,7 @@ class ConnectionManagerBase:
         cur_pop: ConnectionSet = self.select_connection_set(src_pop_id, dst_pop_id)
         cur_pop.src_pop_name = src_pop_name
         cur_pop.dst_pop_name = dst_pop_name
-        cur_pop.virtual_source = (
-            self._src_cell_manager.is_virtual or src_pop_name != self.src_node_population
-        )
+        cur_pop.virtual_source = self._src_cell_manager.is_virtual
         logging.info("Loading connections to population: %s", cur_pop)
 
     @staticmethod
@@ -1008,38 +996,6 @@ def _sets_nonzero_weight(conn_conf):
     return conn_conf.weight is not None and not np.isclose(conn_conf.weight, 0.0)
 
 
-def edge_node_pop_names(edge_file, edge_pop_name, src_pop_name=None, dst_pop_name=None) -> tuple:
-    """Find the node populations names.
-
-    Args:
-        edge_file: The edge file to extract the population names from
-        edge_pop_name: The name of the edge population
-    Returns: tuple of the src-dst population names.
-    """
-    src_dst_pop_names = _edge_meta_get_node_populations(edge_file, edge_pop_name)
-    if src_dst_pop_names:
-        if src_pop_name is None:
-            src_pop_name = src_dst_pop_names[0]
-        if dst_pop_name is None:
-            dst_pop_name = src_dst_pop_names[1]
-    return src_pop_name, dst_pop_name
-
-
-@run_only_rank0
-def _edge_meta_get_node_populations(edge_file, edge_pop_name) -> tuple:
-    import libsonata
-
-    edge_storage = libsonata.EdgeStorage(edge_file)
-    if not edge_pop_name:
-        assert len(edge_storage.population_names) == 1, (
-            "multi-population edges require manual selection"
-        )
-        edge_pop_name = next(iter(edge_storage.population_names))
-
-    edge_pop = edge_storage.open_population(edge_pop_name)
-    return (edge_pop.source, edge_pop.target)
-
-
 # ######################################################################
 # SynapseRuleManager
 # ######################################################################
@@ -1059,22 +1015,6 @@ class SynapseRuleManager(ConnectionManagerBase):
     """
 
     CONNECTIONS_TYPE = ConnectionTypes.Synaptic
-
-    def __init__(self, circuit_conf, target_manager, cell_manager, src_cell_manager=None, **kw):
-        """Initializes a Connection/Edge manager for standard METype synapses
-
-        Args:
-            circuit_conf: The configuration object/dict
-            target_manager: The (hoc-level) target manager
-            cell_manager: The destination cell population manager
-            src_cell_manager: The source cell population manager [Default: same as destination]
-        """
-        super().__init__(circuit_conf, target_manager, cell_manager, src_cell_manager, **kw)
-        # SynapseRuleManager opens synapse file and init populations
-        inner_edge = getattr(circuit_conf, "inner_edge", None)
-        if inner_edge is not None:
-            logging.info("Init %s. Options: %s", type(self).__name__, kw)
-            self.open_edge_location(inner_edge.location, circuit_conf, **kw)
 
     def finalize(self, base_seed=0, **kwargs):
         """Create the actual synapses and netcons. See super() docstring"""

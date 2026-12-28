@@ -86,7 +86,7 @@ def test_synapses_params():
         "gmax_NMDA",
     ]
 
-    location = n._sonata_circuits[pop1].inner_edge.location
+    location = n.circuits.get_edge_managers(pop1, pop1)[0].circuit_conf.location
     edges_file, edge_pop = location.file, location.population
     storage = libsonata.EdgeStorage(edges_file)
     edge_pop = storage.open_population(edge_pop)
@@ -271,5 +271,5 @@ def test_no_edge_creation(capsys, create_tmp_simulation_config_file):
     n.create_synapses()
 
     captured = capsys.readouterr()
-    assert "No connectivity set as internal" in captured.out
+    assert "No connectivity to load" in captured.out
     assert len(n.circuits.edge_managers) == 0

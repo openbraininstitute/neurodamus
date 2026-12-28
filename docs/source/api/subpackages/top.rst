@@ -107,7 +107,6 @@ neurodamus.connection\_manager
       ConnectionSet
       ConnectionManagerBase
       SynapseRuleManager
-      edge_node_pop_names
 
    .. autoclass:: SynapseRuleManager
       :members:

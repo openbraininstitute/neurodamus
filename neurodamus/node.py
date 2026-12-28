@@ -34,7 +34,7 @@ from .cell_distributor import (
     LoadBalanceMode,
     VirtualCellPopulation,
 )
-from .connection_manager import SynapseRuleManager, edge_node_pop_names
+from .connection_manager import SynapseRuleManager
 from .core import (
     MPI,
     NeuronWrapper as Nd,
@@ -53,13 +53,14 @@ from .core.configuration import (
     _SimConfig,
     get_debug_cell_gids,
 )
+from .core.connectivity import edges_to_load
 from .core.coreneuron_configuration import (
     CompartmentMapping,
     CoreConfig,
 )
 from .core.nodeset import PopulationNodes
 from .gap_junction import GapJunctionManager
-from .io.population_config import ConnectionTypes, NodePopulationConfig
+from .io.population_config import ConnectionTypes, EdgePopulationConfig, NodePopulationConfig
 from .io.sonata_config import RunConfig
 from .modification_manager import ModificationManager
 from .neuromodulation_manager import NeuroModulationManager
@@ -87,7 +88,6 @@ from neurodamus.utils.pyutils import CumulativeError, rmtree
 
 class METypeEngine(EngineBase):
     CellManagerCls = CellDistributor
-    InnerConnectivityCls = SynapseRuleManager
     ConnectionTypes = {
         None: SynapseRuleManager,
         ConnectionTypes.Synaptic: SynapseRuleManager,
@@ -172,9 +172,7 @@ class CircuitManager:
         ]
         return managers[0] if managers else None
 
-    def get_create_edge_manager(
-        self, conn_type, source, destination, src_target, manager_args=(), **kw
-    ):
+    def get_create_edge_manager(self, conn_type, source, destination, manager_args=(), **kw):
         source, destination = self.unalias_pop_keys(source, destination)
         manager = self.get_edge_manager(source, destination, conn_type)
         if manager:
@@ -188,7 +186,7 @@ class CircuitManager:
             log_verbose("No known population %s. Creating Virtual src for projection", source)
             if conn_type not in {SynapseRuleManager, _ngv.GlioVascularManager}:
                 raise ConfigurationError("Custom connections require instantiated source nodes")
-            src_manager = VirtualCellPopulation(source, None, src_target.name)
+            src_manager = VirtualCellPopulation(source)
 
         target_cell_manager = kw["cell_manager"] = self.node_managers[destination]
         kw["src_cell_manager"] = src_manager
@@ -518,8 +516,7 @@ class Node:
             cell_dist.finalize()
             self._circuits.global_manager.finalize()
             SimConfig.update_connection_blocks(self._circuits.alias)
-            target_manager = self._target_manager
-            self._create_synapse_manager(SynapseRuleManager, circuit, target_manager)
+            self._load_recurrent_synapses(circuit)
 
         # reset since we instantiated with RR distribution
         Nd.t = 0.0  # Reset time
@@ -558,19 +555,16 @@ class Node:
                         # Compute synapse memory usage per metype
                         self._circuits.global_manager.finalize()
                         SimConfig.update_connection_blocks(self._circuits.alias)
-                        self._create_synapse_manager(
-                            SynapseRuleManager,
-                            circuit,
-                            self._target_manager,
-                            dry_run_stats=self._dry_run_stats,
-                            get_conn_stats=True,
+                        self._load_recurrent_synapses(
+                            circuit, dry_run_stats=self._dry_run_stats, get_conn_stats=True
                         )
 
-                # include projection edges
-                for pname, projection in SimConfig.projections.items():
-                    self._load_projections(
-                        pname, projection, dry_run_stats=self._dry_run_stats, get_conn_stats=True
-                    )
+                # include all the other edges
+                for edge in self._edges_to_load():
+                    if not edge.is_recurrent_synaptic:
+                        self._load_edge(
+                            edge, dry_run_stats=self._dry_run_stats, get_conn_stats=True
+                        )
 
                 self._dry_run_stats.collect_all_mpi()
                 self._dry_run_stats.export_cell_memory_usage()
@@ -647,21 +641,8 @@ class Node:
     def create_synapses(self):
         """Create synapses among the cells, handling connections that appear in the config file"""
         log_stage("LOADING CIRCUIT CONNECTIVITY")
-        target_manager = self._target_manager
-        manager_kwa = {
-            "load_offsets": self._is_ngv_run,
-            "dry_run_stats": self._dry_run_stats,
-        }
-
-        for circuit in self._sonata_circuits.values():
-            Engine = circuit.engine or METypeEngine
-            SynManagerCls = Engine.InnerConnectivityCls
-            self._create_synapse_manager(SynManagerCls, circuit, target_manager, **manager_kwa)
-
-        MPI.check_no_errors()
-        log_stage("Handling projections...")
-        for pname, projection in SimConfig.projections.items():
-            self._load_projections(pname, projection, **manager_kwa)
+        for edge in self._edges_to_load():
+            self._load_edge(edge, load_offsets=self._is_ngv_run, dry_run_stats=self._dry_run_stats)
 
         if SimConfig.dry_run:
             self.syn_total_memory = self._dry_run_stats.collect_display_syn_counts()
@@ -673,41 +654,58 @@ class Node:
 
         logging.info("Done, but waiting for all ranks")
 
-    def _create_synapse_manager(self, ctype, conf, *args, **kwargs):
-        """Create a synapse manager for intra-circuit connectivity"""
-        log_stage("Circuit %s", conf.name or "(default)")
-        if conf.inner_edge is None:
-            logging.info(" => No connectivity set as internal. See projections")
-            return
-
-        if SimConfig.cli_options.restrict_connectivity >= 2:
-            logging.warning("Skipped connectivity (restrict_connectivity)")
-            return
-        c_target = TargetSpec(conf.target.nodeset_name, conf.target.population_name)
-        if c_target.population is None:
-            c_target.population = self._circuits.alias.get(conf.name)
-
-        edge_file = conf.inner_edge.location.file
-        edge_pop = conf.inner_edge.location.population
-        src, dst = edge_node_pop_names(edge_file, edge_pop)
-
-        logging.info("Processing edge file %s, pop: %s", edge_file, edge_pop)
-
-        if src and dst and src != dst:
-            raise ConfigurationError("Inner connectivity with different populations")
-
-        dst = self.circuits.alias.get(dst, dst)
-        if dst not in SimConfig.cli_options.restrict_node_populations:
-            logging.warning("Skipped connectivity (restrict_node_populations)")
-            return
-
-        manager = self._circuits.get_create_edge_manager(
-            ctype, src, dst, c_target, (conf, *args), **kwargs
+    def _edges_to_load(self) -> list[EdgePopulationConfig]:
+        edges = edges_to_load(
+            SimConfig.edges,
+            self._sonata_circuits,
+            SimConfig.cli_options.restrict_connectivity,
         )
-        if manager.is_file_open:  # Base connectivity
-            manager.create_connections(
-                get_conn_stats=kwargs.get("get_conn_stats", SimConfig.dry_run)
-            )
+        if not edges:
+            logging.info("No connectivity to load")
+        return edges
+
+    def _load_recurrent_synapses(self, circuit, **manager_kwa):
+        """Load the synapses among the cells of a single population"""
+        for edge in self._edges_to_load():
+            if edge.is_recurrent_synaptic and edge.source == circuit.name:
+                self._load_edge(edge, **manager_kwa)
+
+    @mpi_no_errors
+    def _load_edge(self, edge: EdgePopulationConfig, **manager_kwa):
+        """Create the connections of an edge population.
+
+        Every rank must call this for the same edges, since it checks for errors in all of them.
+        """
+        manager_cls = EngineBase.connection_types.get(edge.connection_type)
+        if not manager_cls:
+            raise RuntimeError(f"No Engine to handle connectivity of type '{edge.connection_type}'")
+
+        circuits = self._circuits
+        src_pop, dst_pop = circuits.unalias_pop_keys(edge.source, edge.destination)
+        logging.info(
+            "Processing edge file %s, pop: %s (Type: %s, Src: %s, Dst: %s)",
+            edge.location.file,
+            edge.location.population,
+            edge.connection_type,
+            src_pop,
+            dst_pop,
+        )
+        if not circuits.has_population(dst_pop) and dst_pop not in circuits.virtual_node_managers:
+            logging.warning("Skipped connectivity: population %s is not instantiated", dst_pop)
+            return
+
+        conn_manager = circuits.get_create_edge_manager(
+            manager_cls,
+            src_pop,
+            dst_pop,
+            (edge, self._target_manager),
+            **manager_kwa,  # args to manager_cls if creating
+        )
+        logging.debug("Using connection manager: %s", conn_manager)
+        conn_manager.open_edge_location(edge.location)
+        conn_manager.create_connections(
+            get_conn_stats=manager_kwa.get("get_conn_stats", SimConfig.dry_run)
+        )
 
     def _process_connection_configure(self, conn_conf):
         source_t = TargetSpec(conn_conf.source, None)
@@ -724,58 +722,6 @@ class Node:
                 for conn_manager in self._circuits.get_edge_managers(src_pop, dst_pop):
                     logging.debug("Using connection manager: %s", conn_manager)
                     conn_manager.configure_connections(conn_conf)
-
-    @mpi_no_errors
-    def _load_projections(self, pname, projection, **kw):
-        """Check for Projection blocks"""
-        target_manager = self._target_manager
-        # None, GapJunctions, NeuroGlial, NeuroModulation...
-        ptype = projection.connection_type
-        ptype_cls = EngineBase.connection_types.get(ptype)
-        source_t = TargetSpec(None, projection.source)
-        dest_t = TargetSpec(None, projection.destination)
-
-        if SimConfig.cli_options.restrict_connectivity >= 1:
-            logging.warning("Skipped projections %s->%s (restrict_connectivity)", source_t, dest_t)
-            return
-
-        if not ptype_cls:
-            raise RuntimeError(f"No Engine to handle connectivity of type '{ptype}'")
-
-        ppath = projection.location.file
-        edge_pop_name = projection.location.population
-
-        logging.info("Processing Edge file: %s", ppath)
-
-        # Update the target spec with the actual populations
-        src_pop, dst_pop = edge_node_pop_names(
-            ppath, edge_pop_name, source_t.population, dest_t.population
-        )
-        source_t.population, dest_t.population = self._circuits.unalias_pop_keys(src_pop, dst_pop)
-        src_target = self.target_manager.get_target(source_t)
-        dst_target = self.target_manager.get_target(dest_t)
-
-        # If the src_pop is not a known node population, allow creating a Virtual one
-        src_populations = src_target.population_names or [source_t.population]
-
-        for src_pop in src_populations:
-            for dst_pop in dst_target.population_names:
-                logging.info(" * %s (Type: %s, Src: %s, Dst: %s)", pname, ptype, src_pop, dst_pop)
-                conn_manager = self._circuits.get_create_edge_manager(
-                    ptype_cls,
-                    src_pop,
-                    dst_pop,
-                    source_t,
-                    (projection, target_manager),
-                    **kw,  # args to ptype_cls if creating
-                )
-                logging.debug("Using connection manager: %s", conn_manager)
-                conn_manager.open_edge_location(projection.location, projection, src_name=src_pop)
-                conn_manager.create_connections(
-                    source_t.name,
-                    dest_t.name,
-                    get_conn_stats=kw.get("get_conn_stats", SimConfig.dry_run),
-                )
 
     @mpi_no_errors
     @timeit(name="Enable Stimulus")
