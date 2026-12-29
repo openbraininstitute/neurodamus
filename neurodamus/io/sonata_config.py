@@ -217,9 +217,9 @@ class SonataConfig:
                 location=PopulationLocation(properties.elements_path, name),
                 target=PopulationTarget(nodeset_name, name),
                 population_type=properties.type,
-                morphologies_dir=morphologies_dir or None,
+                morphologies_dir=morphologies_dir,
                 morphology_format=morphology_format,
-                models_dir=properties.biophysical_neuron_models_dir or None,
+                models_dir=properties.biophysical_neuron_models_dir,
             )
             logging.debug("Circuit config for node pop '%s': %s", name, circuits[name])
         return circuits

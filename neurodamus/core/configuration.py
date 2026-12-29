@@ -348,6 +348,9 @@ class _SimConfig:
         Requires ``init``. Initializes NEURON if that has not been done yet, and
         sets process-wide simulator state such as ``h.dt`` and mechanism globals.
         """
+        if cls.cli_options is None:
+            raise RuntimeError("SimConfig.init() must be called before initialize_runtime()")
+
         from . import NeuronWrapper as Nd
 
         Nd.init()
@@ -625,8 +628,6 @@ def _circuits(config: _SimConfig):
             log_verbose("Keeping axons ENABLED")
             circuit_info.detailed_axon = True
 
-        if circuit_info.morphology_format not in {None, "asc", "swc", "h5", "hoc"}:
-            raise ConfigurationError("Invalid morphology format")
         circuit_configs[name] = circuit_info
 
     # Sort so that iteration is deterministic

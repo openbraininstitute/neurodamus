@@ -76,6 +76,7 @@ def load_edges(monkeypatch):
         nodes = {"A": "biophysical", "astro": "astrocyte"}
         if vasculature:
             nodes["vessels"] = "vasculature"
+        nodes["B"] = "biophysical"
         networks = {"nodes": [{"populations": nodes}], "edges": [{"populations": list(edges)}]}
         circuit = SimpleNamespace(
             expanded_json=json.dumps({"networks": networks}),
@@ -121,7 +122,7 @@ def test_neuroglial_edges_are_reversed(load_edges):
 def test_gliovascular_edges_get_the_vasculature(load_edges):
     endfeet = _edge("endfeet", "vessels", "astro", "endfoot")
     config = load_edges(endfeet)
-    assert "vessels" not in config.Circuit
+    assert list(config.Circuit) == ["A", "astro", "B"]
     assert config.parsedProjections["endfeet__vessels-astro"].vasculature_path == "/vessels.h5"
 
     config = load_edges(endfeet, vasculature=False)
@@ -129,7 +130,7 @@ def test_gliovascular_edges_get_the_vasculature(load_edges):
 
 
 def test_unhandled_edge_type_is_skipped(load_edges, caplog):
-    config = load_edges(_edge("odd", type_="odd_type"))
+    config = load_edges(_edge("odd", type_="odd_type"), _edge("gap", type_="electrical"))
     assert config.Circuit["A"].inner_edge is None
-    assert not config.parsedProjections
+    assert list(config.parsedProjections) == ["gap__A-A"]
     assert "Unhandled synapse type: odd_type" in caplog.text

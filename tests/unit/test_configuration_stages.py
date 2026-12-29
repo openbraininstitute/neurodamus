@@ -64,6 +64,20 @@ def test_initialize_runtime_applies_settings():
     assert "RingA" in SimConfig.sonata_circuits
 
 
+@pytest.mark.usefixtures("forbid_neuron_init")
+def test_initialize_runtime_requires_init():
+    SimConfig._reset_settings()
+    with pytest.raises(RuntimeError, match="must be called before"):
+        SimConfig.initialize_runtime()
+
+
+@pytest.mark.parametrize("keep_axon", [True, False])
+def test_keep_axon(keep_axon):
+    SimConfig.init(simulation(), {"keep_axon": keep_axon})
+    SimConfig.initialize_runtime()
+    assert SimConfig.sonata_circuits["RingA"].detailed_axon is keep_axon
+
+
 def test_successive_initializations_do_not_keep_settings(tmp_path):
     first, second = tmp_path / "first", tmp_path / "second"
     SimConfig.init(simulation(), {"dry_run": True, "output_path": str(first)})
