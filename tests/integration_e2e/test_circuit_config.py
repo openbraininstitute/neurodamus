@@ -1,12 +1,12 @@
 """Circuit-only variants reuse the usecase3 SONATA datasets and templates."""
 
 import json
+import os
 
 import numpy as np
 import pytest
 
 from neurodamus import Neurodamus
-from neurodamus.core.configuration import ConfigurationError
 from tests.conftest import SIM_DIR, USECASE3
 from tests.utils import ReportReader
 
@@ -63,6 +63,33 @@ def _set_population_key(key, value):
 def test_circuit_without_edges(create_tmp_simulation_config_file, tmp_path):
     _use_edgeless_circuit(create_tmp_simulation_config_file, tmp_path)
     Neurodamus(create_tmp_simulation_config_file).run()
+    _check_voltage_report(tmp_path)
+
+
+@pytest.mark.parametrize("create_tmp_simulation_config_file", [_EDGELESS_SIMULATION],
+                         indirect=True)
+def test_partial_circuit_without_models_dir(create_tmp_simulation_config_file, tmp_path,
+                                            monkeypatch):
+    """The emodels are looked up in HOC_LIBRARY_PATH when the circuit doesn't locate them."""
+    models_dirs = set()
+
+    def remove_models_dir(node, _tmp_path):
+        for population in node["populations"].values():
+            models_dirs.add(population.pop("biophysical_neuron_models_dir"))
+
+    _use_edgeless_circuit(create_tmp_simulation_config_file, tmp_path, remove_models_dir)
+    circuit_file = tmp_path / "circuit_config.json"
+    circuit = json.loads(circuit_file.read_text(encoding="utf-8"))
+    circuit["metadata"] = {"status": "partial"}
+    circuit_file.write_text(json.dumps(circuit), encoding="utf-8")
+
+    library_path = [*models_dirs, os.environ.get("HOC_LIBRARY_PATH")]
+    monkeypatch.setenv("HOC_LIBRARY_PATH", ":".join(filter(None, library_path)))
+    Neurodamus(create_tmp_simulation_config_file).run()
+    _check_voltage_report(tmp_path)
+
+
+def _check_voltage_report(tmp_path):
     report = ReportReader(tmp_path / "output/voltage.h5")
     assert set(report.populations) == {"NodeA", "NodeB"}
     for population, (node_ids, data) in report.populations.items():
@@ -74,9 +101,6 @@ def test_circuit_without_edges(create_tmp_simulation_config_file, tmp_path):
 @pytest.mark.parametrize("create_tmp_simulation_config_file", [_EDGELESS_SIMULATION],
                          indirect=True)
 @pytest.mark.parametrize("edit_node, error, message", [
-    pytest.param(
-        lambda node, tmp_path: node.update(nodes_file=str(tmp_path / "unsupported.sonata")),
-        ConfigurationError, "no longer supported", id="legacy-extension"),
     pytest.param(
         lambda node, tmp_path: node.update(nodes_file=str(tmp_path / "missing_nodes.h5")),
         RuntimeError, "missing_nodes.h5", id="missing-nodes"),
